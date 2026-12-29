@@ -44,6 +44,7 @@
       name: "First Spark",
       difficulty: "Tutorial",
       isTutorial: true,
+      layoutMode: "tutorial",
       disableMovingMachinery: true,
       capHeatBelowOverheat: true,
       targetEnergyKJ: 40,
@@ -88,31 +89,33 @@
       name: "Headhouse Intake",
       difficulty: "Standard",
       isTutorial: false,
+      layoutMode: "expanded",
       disableMovingMachinery: false,
       capHeatBelowOverheat: false,
-      targetEnergyKJ: 60,
-      heatRateMultiplier: 0.9,
-      description: "Charge 2 thermopiles indirectly to unlock the headhouse exit door, then walk through!",
+      targetEnergyKJ: 80,
+      heatRateMultiplier: 0.92,
+      description: "Expanded complex! 5 embers, 5 bumpers, 4 arrays & twin chutes. Charge 3 arrays to open East Exit!",
       thermopiles: {
         tutorialMode: false,
         activeArrayIndices: null,
-        activeBumperCount: null,
+        activeBumperCount: 5,
       },
       door: {
-        anchor: "headhouse_base",
-        requiredArrays: [0, 1],
+        anchor: "east_ledge",
+        requiredArrays: [0, 1, 2],
       },
       embers: {
-        energyPerPulseKJ: 12,
+        energyPerPulseKJ: 14,
         chargePerPulse: 25,
-        coolingAmount: 16,
-        cooldownSeconds: 3.0,
-        pulseSpeed: 195,
+        coolingAmount: 18,
+        cooldownSeconds: 2.8,
+        pulseSpeed: 205,
         nodes: [
           { anchor: "left_step", targetSilo: 0 },
-          { anchor: "mid_left", targetSilo: 1 },
-          { anchor: "silo_gallery", offsetX: 16, targetSilo: 2 },
-          { anchor: "grain_floor", targetSilo: 3 },
+          { anchor: "west_balcony", targetSilo: 0 },
+          { anchor: "mid_right", offsetX: -12, targetSilo: 1 },
+          { anchor: "east_ledge", offsetX: -24, targetSilo: 2 },
+          { anchor: "grain_crest", targetSilo: 3 },
         ],
       },
       thumb: `
@@ -141,6 +144,7 @@
       name: "Ember Foundry",
       difficulty: "Intense",
       isTutorial: false,
+      layoutMode: "expanded",
       disableMovingMachinery: false,
       capHeatBelowOverheat: false,
       targetEnergyKJ: 120,
@@ -149,7 +153,7 @@
       thermopiles: {
         tutorialMode: false,
         activeArrayIndices: null,
-        activeBumperCount: null,
+        activeBumperCount: 5,
       },
       door: {
         anchor: "mid_left",
@@ -804,9 +808,11 @@
       if (params.reset) {
         const level = this.game.getActiveLevel();
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
+        this.game.scene.layoutMode = level.layoutMode || "tutorial";
         this.game.scene.disableMovingMachinery = Boolean(level.disableMovingMachinery);
         this.game.scene.capHeatBelowOverheat = Boolean(level.capHeatBelowOverheat);
         this.game.scene.isTutorial = Boolean(level.isTutorial);
+        this.game.scene.skyDirty = true;
         this.game.scene.configureThermopiles(level.thermopiles || {});
         this.game.scene.configureEmbers(level.embers);
         this.game.scene.configureDoor(level.door);
@@ -1162,6 +1168,7 @@
       this.pendingInteractPress = false;
 
       // Seed Level 1 (Tutorial) cleanly so the menu screen matches the first experience!
+      this.scene.layoutMode = LEVELS[0].layoutMode || "tutorial";
       this.scene.disableMovingMachinery = Boolean(LEVELS[0].disableMovingMachinery);
       this.scene.capHeatBelowOverheat = Boolean(LEVELS[0].capHeatBelowOverheat);
       this.scene.isTutorial = Boolean(LEVELS[0].isTutorial);

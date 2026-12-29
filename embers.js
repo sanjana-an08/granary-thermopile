@@ -225,6 +225,23 @@
         } else if (n.anchor === "boiler") {
           const c = findCollider("Boiler Housing");
           if (c) { px = c.x + c.w * 0.5; py = c.y; }
+        } else if (n.anchor === "west_balcony") {
+          const c = findCollider("West Valve Balcony");
+          if (c) { px = c.x + c.w * 0.5; py = c.y; }
+          else {
+            const fb = findCollider("Mid-Left Catwalk");
+            if (fb) { px = fb.x + fb.w * 0.5; py = fb.y; }
+          }
+        } else if (n.anchor === "east_ledge") {
+          const c = findCollider("East Transfer Ledge");
+          if (c) { px = c.x + c.w * 0.5; py = c.y; }
+          else {
+            const fb = findCollider("Silo Mid Gallery");
+            if (fb) { px = fb.x + fb.w - 16; py = fb.y; }
+          }
+        } else if (n.anchor === "skybridge") {
+          const c = findCollider("Upper Skybridge");
+          if (c) { px = c.x + c.w * 0.5; py = c.y; }
         }
 
         n.x = Math.round(clamp(px + n.offsetX, leftWall + 12, rightWall - 12));

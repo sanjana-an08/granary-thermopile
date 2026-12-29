@@ -184,6 +184,15 @@
           px = c.x + c.w - 20;
           py = c.y;
         }
+      } else if (this.anchor === "east_ledge") {
+        const c = findCollider("East Transfer Ledge");
+        if (c) {
+          px = c.x + c.w - 18;
+          py = c.y;
+        } else {
+          const fb = findCollider("Mid-Right Catwalk");
+          if (fb) { px = fb.x + fb.w - 24; py = fb.y; }
+        }
       }
 
       const wallW = world.wallW || 10;

@@ -142,9 +142,6 @@
         : null;
       this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
       this.selectedBumperIndex = 0;
-      if (this.tutorialMode) {
-        this.bumperAngles = [-12, 8, -28, 36];
-      }
       this.reset();
     }
 
@@ -168,7 +165,7 @@
         adjustFlash: 0,
         pulsePhase: idx * 1.1,
       }));
-      this.bumperAngles = this.tutorialMode ? [-12, 8, -28, 36] : [-8, 8, -28, 36];
+      this.bumperAngles = this.tutorialMode ? [-12, 8, -28, 36, 0] : [-10, 10, -28, 34, 4];
       this.arrayAdjustedOnce = false;
       this.bumperAdjustedOnce = false;
       this.bumpers = [];
@@ -239,6 +236,13 @@
           cx: Math.min(world.W - wallW - 22, world.stackCenterX - 12),
           cy: world.groundY - world.stackH - 58,
           halfLen: 24,
+        },
+        {
+          id: 4,
+          label: "Center Crown Bumper",
+          cx: Math.floor(world.clusterX + world.clusterW * 0.5),
+          cy: topY + 34,
+          halfLen: 26,
         },
       ];
       const defs = this.activeBumperCount ? fullDefs.slice(0, this.activeBumperCount) : fullDefs;

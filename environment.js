@@ -320,6 +320,7 @@
       this.disableMovingMachinery = false; // true in controlled tutorial level (no moving auger/conveyor!)
       this.capHeatBelowOverheat = false; // true in tutorial so learners can explore calmly
       this.isTutorial = false;
+      this.layoutMode = "tutorial"; // "tutorial" (270p cozy) | "expanded" (310p larger complex)
 
       // Animation & gameplay state
       this.time = 0;
@@ -561,21 +562,20 @@
     }
 
     _syncBufferSize(viewW, viewH) {
-      // Keep vertical resolution near 270px on desktop for crisp modern pixel art;
-      // widen/heighten proportionally to fill the entire viewport with zero letterboxing.
+      // Keep vertical resolution near 270px for cozy tutorial; expand to 310px for larger Level 2 & 3 complexes!
       const aspect = Math.max(0.55, viewW / Math.max(1, viewH));
-      let nextH = 270;
+      let nextH = this.layoutMode === "expanded" ? 310 : 270;
       let nextW = Math.round(nextH * aspect);
 
       if (nextW < 300) {
         nextW = 300;
         nextH = Math.round(nextW / aspect);
       }
-      if (nextW > 640) {
-        nextW = 640;
+      if (nextW > 680) {
+        nextW = 680;
         nextH = Math.round(nextW / aspect);
       }
-      nextH = clamp(nextH, 230, 420);
+      nextH = clamp(nextH, 230, 440);
 
       if (nextW !== this.bufW || nextH !== this.bufH) {
         this.bufW = nextW;
@@ -858,6 +858,67 @@
         x1: w.chuteEndX,
         y1: w.chuteEndY - 1,
       });
+
+      // 8. Expanded complex pathways (Level 2 & Level 3: West Valve Balcony, East Transfer Ledge, Upper Skybridge & West Intake Chute!)
+      w.hasExpandedPaths = this.layoutMode === "expanded";
+      if (w.hasExpandedPaths) {
+        const wbX = w.wallW + 4;
+        const wbW = Math.max(36, Math.floor(w.towerX - w.wallW + 6));
+        w.westBalcony = { x: wbX, y: gY - 90, w: wbW };
+        list.push({
+          kind: "oneway",
+          label: "West Valve Balcony",
+          x: wbX,
+          y: gY - 90,
+          w: wbW,
+          h: 4,
+        });
+
+        const elX = w.clusterX + w.clusterW + 10;
+        const elW = Math.max(46, Math.min(76, w.W - w.wallW - elX - 6));
+        w.eastLedge = { x: elX, y: gY - 88, w: elW };
+        list.push({
+          kind: "oneway",
+          label: "East Transfer Ledge",
+          x: elX,
+          y: gY - 88,
+          w: elW,
+          h: 4,
+        });
+
+        const skyX = Math.max(w.wallW + 14, w.towerX - 18);
+        const skyW = Math.max(46, w.towerW + 14);
+        w.upperSkybridge = { x: skyX, y: gY - 148, w: skyW };
+        list.push({
+          kind: "oneway",
+          label: "Upper Skybridge",
+          x: skyX,
+          y: gY - 148,
+          w: skyW,
+          h: 4,
+        });
+
+        // Second walkable angled chute sloping from West Valve Balcony down to Mid-Left Catwalk!
+        w.westChute = {
+          x0: wbX + Math.floor(wbW * 0.45),
+          y0: gY - 90,
+          x1: midLeftStart + Math.floor((midLeftEnd - midLeftStart) * 0.85),
+          y1: w.midDeckY,
+        };
+        list.push({
+          kind: "slope",
+          label: "West Intake Chute",
+          x0: w.westChute.x0,
+          y0: w.westChute.y0,
+          x1: w.westChute.x1,
+          y1: w.westChute.y1,
+        });
+      } else {
+        w.westBalcony = null;
+        w.eastLedge = null;
+        w.upperSkybridge = null;
+        w.westChute = null;
+      }
 
       // Store reusable right-side wall reference height for rendering
       w.grainFloor1Y = gY - 24;
@@ -2032,6 +2093,33 @@
         this._drawCatwalkDeck(ctx, w.rightStepX, w.groundY - 26, 24, false);
         pxRect(ctx, w.rightStepX + 2, w.groundY - 22, 2, 22, PAL.iron1);
         pxRect(ctx, w.rightStepX + 20, w.groundY - 22, 2, 22, PAL.iron1);
+      }
+
+      // Expanded Level 2 & 3 complex multi-tier balconies, skybridge & west intake chute
+      if (w.hasExpandedPaths) {
+        if (w.westBalcony) {
+          const b = w.westBalcony;
+          this._drawCatwalkDeck(ctx, b.x, b.y, b.w, true);
+          pxRect(ctx, b.x + 2, b.y + 4, 2, w.midDeckY - (b.y + 4), PAL.iron1);
+          pxRect(ctx, b.x + b.w - 4, b.y + 4, 2, w.midDeckY - (b.y + 4), PAL.iron1);
+        }
+        if (w.eastLedge) {
+          const e = w.eastLedge;
+          this._drawCatwalkDeck(ctx, e.x, e.y, e.w, true);
+          pxRect(ctx, e.x + 2, e.y + 4, 2, w.midDeckY - (e.y + 4), PAL.iron1);
+          pxRect(ctx, e.x + e.w - 4, e.y + 4, 2, w.groundY - (e.y + 4), PAL.iron1);
+        }
+        if (w.upperSkybridge) {
+          const sk = w.upperSkybridge;
+          this._drawCatwalkDeck(ctx, sk.x, sk.y, sk.w, true);
+          pxRect(ctx, sk.x + 4, sk.y + 4, 2, w.westBalcony.y - (sk.y + 4), PAL.iron2);
+        }
+        if (w.westChute) {
+          const wc = w.westChute;
+          pxLine(ctx, wc.x0, wc.y0 + 3, wc.x1, wc.y1 + 3, PAL.iron0, 3);
+          pxLine(ctx, wc.x0, wc.y0, wc.x1, wc.y1, PAL.iron3, 4);
+          pxLine(ctx, wc.x0, wc.y0 - 1, wc.x1, wc.y1 - 1, PAL.gold3, 1);
+        }
       }
 
       // Mid terrace platform running left-to-right across the complex
