@@ -1176,6 +1176,33 @@ body {
   color: #8fd1c8;
 }
 
+.transition-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  background: radial-gradient(circle at 50% 50%, #3a2314 0%, #121014 72%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.transition-curtain.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.auto-next-note {
+  margin: -8px 0 14px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--accent-cool);
+  letter-spacing: 0.04em;
+}
+
+.auto-next-note[hidden] {
+  display: none;
+}
+
 .play-hint {
   position: absolute;
   bottom: 12px;

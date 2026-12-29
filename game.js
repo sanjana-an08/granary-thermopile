@@ -791,9 +791,13 @@
   class PlayingState extends GameState {
     constructor(game) {
       super(STATES.PLAYING, game);
+      this.completing = false;
+      this.pendingVictoryParams = null;
     }
 
     enter(params = {}) {
+      this.completing = false;
+      this.pendingVictoryParams = null;
       this.game.pendingJumpPress = false;
       this.game.pendingInteractPress = false;
       this.game.canvas.focus({ preventScroll: true });
@@ -812,6 +816,18 @@
     }
 
     update(dt) {
+      if (this.completing) {
+        const done = this.game.scene.updateCompletionAnimation(dt);
+        if (done && this.pendingVictoryParams) {
+          const vp = this.pendingVictoryParams;
+          this.pendingVictoryParams = null;
+          this.game.transitionWithCurtain(() => {
+            this.game.stateManager.transition(STATES.GAME_OVER, vp);
+          });
+        }
+        return;
+      }
+
       const level = this.game.getActiveLevel();
       const playerInput = this.game.consumePlayerInput();
       const result = this.game.scene.updateActive(
@@ -842,22 +858,24 @@
       this.game.updateTelemetryHUD();
 
       const overheated = result.overheated;
-      // Victory condition: enter the unlocked auxiliary exit door after charging required thermopiles!
+      // Victory condition: enter unlocked exit door -> play celebration anim -> transition!
       if (result.enteredExit) {
         const unlockedNextId = this.game.saveStore.recordRun(
           level.id,
           this.game.scene.energyHarvestedKJ,
           true
         );
-        this.game.sfx.play("unlock");
-        this.game.stateManager.transition(STATES.GAME_OVER, {
+        this.completing = true;
+        this.pendingVictoryParams = {
           victory: true,
           levelId: level.id,
           unlockedNextId,
           reason: `Auxiliary exit cleared! ${level.name} complete.`,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
-        });
+        };
+        this.game.sfx.play("unlock");
+        this.game.scene.startCompletionAnimation();
         return;
       }
 
@@ -1005,9 +1023,12 @@
     constructor(game) {
       super(STATES.GAME_OVER, game);
       this.lastParams = {};
+      this.autoNextTimer = null;
+      this.autoCountdownInterval = null;
     }
 
     enter(params = {}) {
+      this._clearAutoNext();
       this.lastParams = params;
       const eyebrowEl = document.getElementById("gameover-eyebrow");
       const headingEl = document.getElementById("gameover-heading");
@@ -1016,6 +1037,7 @@
       const timeEl = document.getElementById("summary-time");
       const unlockBanner = document.getElementById("unlock-banner");
       const nextBtn = document.getElementById("btn-next-level");
+      const autoNote = document.getElementById("auto-next-note");
 
       const victory = Boolean(params.victory);
       if (eyebrowEl) eyebrowEl.textContent = victory ? "Sector Complete" : "Cycle Ended";
@@ -1042,16 +1064,58 @@
         }
       }
 
+      const nextId = (params.levelId || this.game.activeLevelId) + 1;
+      const canGoNext = victory && nextId <= LEVELS.length && this.game.saveStore.isUnlocked(nextId);
       if (nextBtn) {
-        const nextId = (params.levelId || this.game.activeLevelId) + 1;
-        const canGoNext = victory && nextId <= LEVELS.length && this.game.saveStore.isUnlocked(nextId);
         nextBtn.hidden = !canGoNext;
         if (canGoNext) {
           nextBtn.textContent = `Play Level ${nextId}`;
         }
       }
 
+      // Smooth automatic transition straight into Level 2 (and next levels) after celebration
+      if (autoNote) {
+        if (canGoNext) {
+          let secs = 3;
+          autoNote.hidden = false;
+          autoNote.textContent = `Transitioning to Level ${nextId} in ${secs}s…`;
+          this.autoCountdownInterval = window.setInterval(() => {
+            secs -= 1;
+            if (secs > 0) {
+              autoNote.textContent = `Transitioning to Level ${nextId} in ${secs}s…`;
+            } else {
+              this._clearAutoNext();
+            }
+          }, 1000);
+          this.autoNextTimer = window.setTimeout(() => {
+            this._clearAutoNext();
+            if (this.game.stateManager.current?.name === STATES.GAME_OVER) {
+              this.game.startLevel(nextId, { withCurtain: true });
+            }
+          }, 3000);
+        } else {
+          autoNote.hidden = true;
+        }
+      }
+
       this.game.refreshMenuBadges();
+    }
+
+    exit() {
+      this._clearAutoNext();
+    }
+
+    _clearAutoNext() {
+      if (this.autoNextTimer) {
+        window.clearTimeout(this.autoNextTimer);
+        this.autoNextTimer = null;
+      }
+      if (this.autoCountdownInterval) {
+        window.clearInterval(this.autoCountdownInterval);
+        this.autoCountdownInterval = null;
+      }
+      const autoNote = document.getElementById("auto-next-note");
+      if (autoNote) autoNote.hidden = true;
     }
 
     render(ctx, width, height) {
@@ -1158,15 +1222,37 @@
       return this.saveStore.isUnlocked(this.activeLevelId) ? this.activeLevelId : 1;
     }
 
-    startLevel(levelId) {
+    transitionWithCurtain(callback) {
+      const curtain = document.getElementById("transition-curtain");
+      if (!curtain) {
+        callback();
+        return;
+      }
+      curtain.classList.add("is-visible");
+      window.setTimeout(() => {
+        callback();
+        window.requestAnimationFrame(() => {
+          curtain.classList.remove("is-visible");
+        });
+      }, 360);
+    }
+
+    startLevel(levelId, { withCurtain = false } = {}) {
       if (!this.saveStore.isUnlocked(levelId)) {
         this.sfx.play("locked");
         return false;
       }
-      this.activeLevelId = levelId;
-      this.saveStore.data.selectedLevel = levelId;
-      this.saveStore.save();
-      this.stateManager.transition(STATES.PLAYING, { reset: true });
+      const launch = () => {
+        this.activeLevelId = levelId;
+        this.saveStore.data.selectedLevel = levelId;
+        this.saveStore.save();
+        this.stateManager.transition(STATES.PLAYING, { reset: true });
+      };
+      if (withCurtain) {
+        this.transitionWithCurtain(launch);
+      } else {
+        launch();
+      }
       return true;
     }
 
@@ -1556,7 +1642,7 @@
       on("btn-next-level", () => {
         const nextId = this.activeLevelId + 1;
         this.sfx.play("confirm");
-        this.startLevel(nextId);
+        this.startLevel(nextId, { withCurtain: true });
       });
 
       // HUD utilities

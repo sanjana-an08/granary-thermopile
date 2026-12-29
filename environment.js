@@ -368,6 +368,9 @@
           ? new window.AuxiliaryDoorSystem()
           : null;
 
+      // In-world level completion celebration animation state
+      this.completionAnim = null;
+
       this._initAmbientLists();
       this.resetSilos();
     }
@@ -457,7 +460,68 @@
       this.thermopiles.aimAtPoint(idx, bx, by);
     }
 
+    startCompletionAnimation() {
+      const door = this.door;
+      const cx = door ? door.x : this.world.towerX + this.world.towerW * 0.5;
+      const cy = door ? door.y - door.height * 0.5 : this.world.groundY - 16;
+      const sparks = [];
+      for (let i = 0; i < 36; i += 1) {
+        const ang = -Math.PI * 0.92 + Math.random() * Math.PI * 0.84;
+        const spd = 28 + Math.random() * 68;
+        sparks.push({
+          x: cx + (Math.random() - 0.5) * 12,
+          y: cy + (Math.random() - 0.5) * 10,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 14,
+          life: 0,
+          maxLife: 0.65 + Math.random() * 0.55,
+          size: Math.random() > 0.45 ? 2 : 1,
+          color:
+            i % 3 === 0 ? PAL.gold5 : i % 3 === 1 ? PAL.cool1 : PAL.orange4,
+        });
+      }
+      this.completionAnim = {
+        elapsed: 0,
+        duration: 1.45,
+        cx,
+        cy,
+        startPlayerX: this.explorer ? this.explorer.x : cx,
+        startPlayerY: this.explorer ? this.explorer.y : cy,
+        sparks,
+      };
+    }
+
+    updateCompletionAnimation(dt) {
+      if (!this.completionAnim) return true;
+      const anim = this.completionAnim;
+      anim.elapsed += dt;
+      const t = clamp(anim.elapsed / anim.duration, 0, 1);
+
+      // Gently pull the explorer into the glowing open exit portal
+      if (this.explorer && this.door) {
+        this.explorer.x = lerp(anim.startPlayerX, this.door.x, Math.min(1, t * 1.6));
+        this.explorer.y = lerp(anim.startPlayerY, this.door.y, Math.min(1, t * 1.6));
+        this.explorer.animTime += dt;
+      }
+
+      // Keep doorway beacons, steam & ambient clouds alive during celebration
+      if (this.door) {
+        this.door.update(dt, this.world, this.colliders, this.thermopiles, null);
+      }
+      this._updateAtmosphere(dt);
+
+      for (const sp of anim.sparks) {
+        sp.life += dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vy += 48 * dt;
+      }
+
+      return anim.elapsed >= anim.duration;
+    }
+
     resetSilos() {
+      this.completionAnim = null;
       this.silos = Array.from({ length: this.siloCount }, (_, index) => ({
         index,
         label: `BIN 0${index + 1}`,
@@ -1292,9 +1356,22 @@
         this.door.render(ctx, this.thermopiles);
       }
 
-      // 13.5. Industrial Explorer character (helmet, work clothes, animations)
+      // 13.5. Industrial Explorer character (fades into open exit portal during completion anim)
       if (this.explorer) {
-        this.explorer.render(ctx);
+        const portalFade = this.completionAnim
+          ? clamp(1 - this.completionAnim.elapsed / 0.72, 0, 1)
+          : 1;
+        if (portalFade > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = portalFade;
+          this.explorer.render(ctx);
+          ctx.restore();
+        }
+      }
+
+      // 13.6. Golden portal ring bloom, celebratory pixel fireworks & "CLEAR!" banner
+      if (this.completionAnim) {
+        this._drawCompletionAnim(ctx);
       }
 
       // 13.8. Moving energy pulses, glowing pixel trails, burst particles & "+KJ" popups
@@ -2366,6 +2443,48 @@
         const h = 4 + ((i + 1) % 3) * 2;
         pxLine(ctx, gx, H - 1, gx + sway, H - 1 - h, PAL.brown1);
         pxDot(ctx, gx + sway, H - 1 - h, PAL.gold3);
+      }
+    }
+
+    _drawCompletionAnim(ctx) {
+      const anim = this.completionAnim;
+      const t = clamp(anim.elapsed / anim.duration, 0, 1);
+
+      // Expanding radiant golden-cyan shockwave ring from the exit portal
+      const ringR = 8 + t * 120;
+      ctx.save();
+      ctx.globalAlpha = (1 - t) * 0.82;
+      ctx.strokeStyle = t < 0.45 ? PAL.gold5 : PAL.cool1;
+      ctx.lineWidth = t < 0.35 ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(anim.cx, anim.cy, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Golden / orange / cyan celebration fireworks
+      for (const sp of anim.sparks) {
+        if (sp.life >= sp.maxLife) continue;
+        const st = sp.life / sp.maxLife;
+        ctx.save();
+        ctx.globalAlpha = (1 - st) * 0.95;
+        pxRect(ctx, sp.x, sp.y, sp.size, sp.size, sp.color);
+        ctx.restore();
+      }
+
+      // Crisp pixel "CLEAR!" banner rising smoothly in upper-center
+      if (t > 0.14) {
+        const bt = clamp((t - 0.14) / 0.35, 0, 1);
+        const bw = 64;
+        const bh = 16;
+        const bx = Math.round(this.bufW * 0.5 - bw * 0.5);
+        const by = Math.round(lerp(this.bufH * 0.48, this.bufH * 0.38, 1 - (1 - bt) * (1 - bt)));
+        ctx.save();
+        ctx.globalAlpha = clamp(bt, 0, 1);
+        pxRect(ctx, bx, by, bw, bh, "rgba(18, 15, 19, 0.92)");
+        pxRect(ctx, bx, by, bw, 2, PAL.gold4);
+        pxRect(ctx, bx, by + bh - 1, bw, 1, PAL.cool1);
+        pxText(ctx, "CLEAR!", this.bufW * 0.5, by + 6, PAL.gold5, "center");
+        ctx.restore();
       }
     }
 
