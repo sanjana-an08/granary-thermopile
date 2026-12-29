@@ -731,7 +731,7 @@
         }
 
         const minB = this.getMinBounces(a.index);
-        const label = a.state === "FULL" ? "FULL" : minB > 1 ? `${pct}%` : `${pct}%`;
+        const label = a.state === "FULL" ? "FULL" : `${pct}%`;
         const labelCol =
           a.state === "FULL"
             ? TP_PAL.fullText

@@ -732,6 +732,8 @@
       this.pendingVictoryParams = null;
       this.game.pendingJumpPress = false;
       this.game.pendingInteractPress = false;
+      this.game._lastTeleSig = "";
+      this.game._lastArraysHudHTML = "";
       this.game.canvas.focus({ preventScroll: true });
       if (params.reset) {
         const level = this.game.getActiveLevel();
@@ -962,13 +964,15 @@
         this.game.stateManager.transition(STATES.PAUSED);
       } else if (event.code === "KeyG") {
         const level = this.game.getActiveLevel();
-        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false, this.game.score);
         this.game.sfx.play("fail");
         this.game.stateManager.transition(STATES.GAME_OVER, {
           victory: false,
           levelId: level.id,
           unlockedNextId: null,
           reason: "Cycle ended manually by operator.",
+          score: this.game.score,
+          lines: this.game.linesCompleted,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         });
@@ -997,6 +1001,8 @@
 
     onKeyDown(event, repeat) {
       if (!repeat && (event.code === "KeyP" || event.code === "Escape" || event.code === "Enter")) {
+        this.game.pendingJumpPress = false;
+        this.game.pendingInteractPress = false;
         this.game.sfx.play("click");
         this.game.stateManager.transition(STATES.PLAYING);
       }
@@ -1223,13 +1229,18 @@
         callback();
         return;
       }
+      if (this._curtainTimer) {
+        window.clearTimeout(this._curtainTimer);
+        this._curtainTimer = null;
+      }
       curtain.classList.add("is-visible");
-      window.setTimeout(() => {
+      this._curtainTimer = window.setTimeout(() => {
+        this._curtainTimer = null;
         callback();
         window.requestAnimationFrame(() => {
           curtain.classList.remove("is-visible");
         });
-      }, 360);
+      }, 320);
     }
 
     startLevel(levelId, { withCurtain = false } = {}) {
@@ -1783,6 +1794,19 @@
           window.clearTimeout(this.resetArmedTimer);
           this.saveStore.resetProgress();
           this.activeLevelId = 1;
+          this.score = 0;
+          this.linesCompleted = 0;
+          this._lastTeleSig = "";
+          this._lastArraysHudHTML = "";
+          this.scene.layoutMode = LEVELS[0].layoutMode || "tutorial";
+          this.scene.disableMovingMachinery = Boolean(LEVELS[0].disableMovingMachinery);
+          this.scene.capHeatBelowOverheat = Boolean(LEVELS[0].capHeatBelowOverheat);
+          this.scene.isTutorial = Boolean(LEVELS[0].isTutorial);
+          this.scene.configureThermopiles(LEVELS[0].thermopiles || {});
+          this.scene.configureEmbers(LEVELS[0].embers);
+          this.scene.configureDoor(LEVELS[0].door);
+          this.scene.configureHoppers(LEVELS[0].hoppers || []);
+          this.scene.resetSilos();
           this.refreshMenuBadges();
           this.renderLevelCards();
           resetBtn.classList.remove("is-armed");
@@ -1965,7 +1989,7 @@
 
       ctx.save();
       const x = 16;
-      const y = 56;
+      const y = 132;
       const lineH = 16;
       const boxW = 264;
       const boxH = lines.length * lineH + 16;
