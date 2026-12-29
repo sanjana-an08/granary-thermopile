@@ -48,9 +48,10 @@
       description: "Activate 4 glowing cooling embers across platforms to deliver 60 kJ into the silos.",
       embers: {
         energyPerPulseKJ: 12,
+        chargePerPulse: 25,
         coolingAmount: 16,
-        cooldownSeconds: 3.2,
-        pulseSpeed: 1.4,
+        cooldownSeconds: 3.0,
+        pulseSpeed: 195,
         nodes: [
           { anchor: "left_step", targetSilo: 0 },
           { anchor: "mid_left", targetSilo: 1 },
@@ -88,9 +89,10 @@
       description: "High-output shift! Chain 6 cooling embers across upper decks and chute for 120 kJ.",
       embers: {
         energyPerPulseKJ: 15,
+        chargePerPulse: 20,
         coolingAmount: 20,
         cooldownSeconds: 2.5,
-        pulseSpeed: 1.68,
+        pulseSpeed: 215,
         nodes: [
           { anchor: "furnace", targetSilo: 0 },
           { anchor: "headhouse_bridge", targetSilo: 0 },
@@ -285,6 +287,14 @@
         this._tone(ctx, 520, 880, 0.09, "triangle", 0.045, now + 0.03);
       } else if (kind === "arrive") {
         this._tone(ctx, 587, 880, 0.11, "triangle", 0.06, now);
+      } else if (kind === "bounce") {
+        this._tone(ctx, 740, 980, 0.06, "sine", 0.055, now);
+      } else if (kind === "reject") {
+        this._tone(ctx, 175, 115, 0.16, "sawtooth", 0.06, now);
+      } else if (kind === "arrayFull") {
+        this._tone(ctx, 523.25, 523.25, 0.1, "triangle", 0.07, now);
+        this._tone(ctx, 659.25, 659.25, 0.12, "triangle", 0.07, now + 0.06);
+        this._tone(ctx, 1046.5, 1046.5, 0.22, "sine", 0.08, now + 0.12);
       } else if (kind === "unlock") {
         this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
         this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
@@ -738,7 +748,15 @@
       if (result.activatedEmbers > 0) {
         this.game.sfx.play("pulse");
       }
-      if (result.pulseArrivals > 0) {
+      if (result.bounceCount > 0) {
+        this.game.sfx.play("bounce");
+      }
+      if (result.rejectedCount > 0) {
+        this.game.sfx.play("reject");
+      }
+      if (result.becameFullCount > 0) {
+        this.game.sfx.play("arrayFull");
+      } else if (result.pulseArrivals > 0) {
         this.game.sfx.play("arrive");
       }
       this.game.updateTelemetryHUD();
@@ -782,19 +800,40 @@
     }
 
     onPointerMove(point) {
-      const emberIdx = this.game.scene.hitTestEmber(point);
+      const tp = this.game.scene.thermopiles;
+      if (tp && tp.draggingIndex !== -1) {
+        this.game.scene.aimThermopile(tp.draggingIndex, point);
+        return;
+      }
+
+      const tpIdx = this.game.scene.hitTestThermopile(point);
+      if (tp) tp.hoveredIndex = tpIdx;
+
+      const emberIdx = tpIdx === -1 ? this.game.scene.hitTestEmber(point) : -1;
       if (this.game.scene.embers) {
         this.game.scene.embers.hoveredNodeId = emberIdx;
       }
-      this.game.scene.hoveredSiloIndex = emberIdx === -1 ? this.game.scene.hitTest(point) : -1;
+      this.game.scene.hoveredSiloIndex =
+        tpIdx === -1 && emberIdx === -1 ? this.game.scene.hitTest(point) : -1;
     }
 
-    onPointerDown(point) {
+    onPointerDown(point, event) {
+      const tp = this.game.scene.thermopiles;
+      const tpIdx = this.game.scene.hitTestThermopile(point);
+      if (tp && tpIdx !== -1) {
+        tp.selectByIndex(tpIdx);
+        tp.draggingIndex = tpIdx;
+        this.game.scene.aimThermopile(tpIdx, point);
+        this.game.sfx.play("click");
+        return;
+      }
+
       const emberIdx = this.game.scene.hitTestEmber(point);
-      if (emberIdx !== -1 && this.game.scene.activateEmber(emberIdx)) {
+      if (emberIdx !== -1 && this.game.scene.activateEmber(emberIdx, { directTest: Boolean(event && event.shiftKey) })) {
         this.game.sfx.play("pulse");
         return;
       }
+
       const index = this.game.scene.hitTest(point);
       this.game.scene.hoveredSiloIndex = index;
       if (index !== -1 && this.game.scene.ventSilo(index)) {
@@ -802,9 +841,23 @@
       }
     }
 
+    onPointerUp() {
+      if (this.game.scene.thermopiles) {
+        this.game.scene.thermopiles.draggingIndex = -1;
+      }
+    }
+
     onKeyDown(event, repeat) {
       if (repeat) return;
-      if (event.code === "KeyP" || event.code === "Escape") {
+      if (event.code === "Tab" || event.code === "BracketRight") {
+        event.preventDefault();
+        this.game.scene.thermopiles?.selectNext(1);
+        this.game.sfx.play("click");
+      } else if (event.code === "BracketLeft") {
+        event.preventDefault();
+        this.game.scene.thermopiles?.selectNext(-1);
+        this.game.sfx.play("click");
+      } else if (event.code === "KeyP" || event.code === "Escape") {
         this.game.sfx.play("click");
         this.game.stateManager.transition(STATES.PAUSED);
       } else if (event.code === "KeyG") {
@@ -988,6 +1041,7 @@
         .register(new GameOverState(this));
 
       this._bindControls();
+      this._bindWheelControl();
       this._syncSettingsUI();
       this.refreshMenuBadges();
       this.renderLevelCards();
@@ -1191,7 +1245,28 @@
         jumpHeld: keys.has("Space") || keys.has("KeyW") || keys.has("ArrowUp"),
         jumpPressed,
         interactPressed,
+        directTest: keys.has("ShiftLeft") || keys.has("ShiftRight"),
+        tiltLeft: keys.has("KeyQ"),
+        tiltRight: keys.has("KeyR"),
       };
+    }
+
+    _bindWheelControl() {
+      this.canvas.addEventListener(
+        "wheel",
+        (e) => {
+          if (this.stateManager.current?.name !== STATES.PLAYING) return;
+          const tp = this.scene.thermopiles;
+          if (!tp) return;
+          e.preventDefault();
+          const pt = this.surface.toCanvasPoint(e.clientX, e.clientY);
+          const hit = this.scene.hitTestThermopile(pt);
+          const targetIdx = hit !== -1 ? hit : tp.selectedIndex;
+          tp.selectByIndex(targetIdx);
+          tp.adjustAngle(targetIdx, e.deltaY > 0 ? 4 : -4);
+        },
+        { passive: false }
+      );
     }
 
     _handleGlobalKeyDown(event, repeat) {
@@ -1402,13 +1477,16 @@
       const readyCount = embSys ? embSys.nodes.filter((n) => n.ready).length : 0;
       const totalEmbers = embSys ? embSys.nodes.length : 0;
       const pulseCount = embSys ? embSys.pulses.length : 0;
+      const tpSum = this.scene.thermopiles
+        ? this.scene.thermopiles.getSummary()
+        : { fullCount: 0, chargingCount: 0, avgPct: 0 };
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
+        `ARRAYS  : ${tpSum.fullCount}/4 FULL · ${tpSum.avgPct}% avg charge`,
         `EMBERS  : ${readyCount}/${totalEmbers} ready · ${pulseCount} pulses`,
         `SOLIDS  : ${this.scene.colliders.length} colliders (hitboxes ON)`,
-        `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
       ];
 
       ctx.save();

@@ -346,6 +346,12 @@
           ? new window.CoolingEmberSystem()
           : null;
 
+      // Adjustable silo-chute thermopile arrays + reflective bumper walls
+      this.thermopiles =
+        typeof window.ThermopileArraySystem === "function"
+          ? new window.ThermopileArraySystem(this.siloCount)
+          : null;
+
       this._initAmbientLists();
       this.resetSilos();
     }
@@ -378,7 +384,7 @@
     configureEmbers(emberConfig) {
       if (this.embers) {
         this.embers.configure(emberConfig);
-        this.embers.syncLayout(this.world, this.silos, this.colliders);
+        this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
       }
     }
 
@@ -389,8 +395,22 @@
       return this.embers.hitTest(bx, by);
     }
 
-    activateEmber(id) {
-      return this.embers ? this.embers.activateNode(id) : false;
+    activateEmber(id, options = {}) {
+      return this.embers ? this.embers.activateNode(id, options) : false;
+    }
+
+    hitTestThermopile(canvasPoint) {
+      if (!this.thermopiles) return -1;
+      const bx = (canvasPoint.x - this.offsetX) / this.scale;
+      const by = (canvasPoint.y - this.offsetY) / this.scale;
+      return this.thermopiles.hitTest(bx, by);
+    }
+
+    aimThermopile(idx, canvasPoint) {
+      if (!this.thermopiles) return;
+      const bx = (canvasPoint.x - this.offsetX) / this.scale;
+      const by = (canvasPoint.y - this.offsetY) / this.scale;
+      this.thermopiles.aimAtPoint(idx, bx, by);
     }
 
     resetSilos() {
@@ -418,9 +438,13 @@
         );
         this.explorer.resetToFloor(spawnX, this.world.groundY);
       }
+      if (this.thermopiles) {
+        this.thermopiles.reset();
+        this.thermopiles.syncLayout(this.world, this.silos);
+      }
       if (this.embers) {
         this.embers.reset();
-        this.embers.syncLayout(this.world, this.silos, this.colliders);
+        this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
       }
     }
 
@@ -557,6 +581,12 @@
       };
 
       this._rebuildColliders();
+      if (this.thermopiles) {
+        this.thermopiles.syncLayout(this.world, this.silos);
+      }
+      if (this.embers) {
+        this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
+      }
     }
 
     _rebuildColliders() {
@@ -845,8 +875,11 @@
         }
         this.explorer.updateAmbient(dt, this.world.groundY, this.playBounds);
       }
+      if (this.thermopiles) {
+        this.thermopiles.update(dt, this.world, this.silos);
+      }
       if (this.embers) {
-        this.embers.updateAmbient(dt, this.world, this.silos, this.colliders);
+        this.embers.updateAmbient(dt, this.world, this.silos, this.colliders, this.thermopiles);
       }
     }
 
@@ -897,8 +930,18 @@
         didJump = Boolean(res && res.didJump);
       }
 
+      // Adjust selected thermopile array angle smoothly with Q / R keys
+      if (this.thermopiles && playerInput) {
+        if (playerInput.tiltLeft) this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, -75 * dt);
+        if (playerInput.tiltRight) this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, 75 * dt);
+        this.thermopiles.update(dt, this.world, this.silos);
+      }
+
       let activatedEmbers = 0;
       let pulseArrivals = 0;
+      let bounceCount = 0;
+      let rejectedCount = 0;
+      let becameFullCount = 0;
       if (this.embers) {
         const emberRes = this.embers.updateActive(
           dt,
@@ -906,13 +949,21 @@
           this.silos,
           this.colliders,
           this.explorer,
-          Boolean(playerInput && playerInput.interactPressed)
+          this.thermopiles,
+          Boolean(playerInput && playerInput.interactPressed),
+          Boolean(playerInput && playerInput.directTest)
         );
         activatedEmbers = emberRes.activatedCount;
+        bounceCount = emberRes.bounceCount;
+        rejectedCount = emberRes.rejectedCount;
         for (const arr of emberRes.arrivals) {
           pulseArrivals += 1;
           this.energyHarvestedKJ += arr.energyKJ;
-          const silo = this.silos[arr.targetSilo];
+          if (this.thermopiles) {
+            const chargeRes = this.thermopiles.addCharge(arr.targetArray, arr.chargeAmt);
+            if (chargeRes.becameFull) becameFullCount += 1;
+          }
+          const silo = this.silos[arr.targetArray];
           if (silo) {
             silo.heat = Math.max(6, silo.heat - arr.cooling);
             silo.flash = 1;
@@ -920,7 +971,7 @@
         }
       }
 
-      return { overheated, didJump, activatedEmbers, pulseArrivals };
+      return { overheated, didJump, activatedEmbers, pulseArrivals, bounceCount, rejectedCount, becameFullCount };
     }
 
     _spawnHeatParticle(silo, kind) {
@@ -1076,14 +1127,24 @@
       // 7. Overhead pipes, manifolds, valves & sight-glasses
       this._drawPipeNetwork(ctx);
 
-      // 7.5. Faint glowing energy conduit arcs linking Cooling Embers to silos
+      // 7.5. Faint glowing bank-shot conduit trajectories (ember -> bumper -> array)
       if (this.embers) {
         this.embers.renderConduits(ctx);
+      }
+
+      // 7.8. Reflective angled & horizontal brass-iron Bumper Walls
+      if (this.thermopiles) {
+        this.thermopiles.renderBumpers(ctx);
       }
 
       // 8. Hero cylindrical grain silos (with live thermopile gauges!)
       for (const silo of this.silos) {
         this._drawSilo(ctx, silo, interactive && silo.index === this.hoveredSiloIndex);
+      }
+
+      // 8.5. Adjustable Silo-Chute Thermopile Arrays (INACTIVE / CHARGING / FULL + %)
+      if (this.thermopiles) {
+        this.thermopiles.renderArrays(ctx, interactive);
       }
 
       // 9. Angled gravity chutes with cascading golden grain streams
