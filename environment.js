@@ -331,6 +331,12 @@
       this.world = {};
       this.silos = [];
 
+      // Player explorer character living in the pixel world
+      this.explorer =
+        typeof window.IndustrialExplorer === "function"
+          ? new window.IndustrialExplorer()
+          : null;
+
       this._initAmbientLists();
       this.resetSilos();
     }
@@ -378,6 +384,12 @@
       this.currentWatts = 0;
       this.hoveredSiloIndex = -1;
       this._computeLayout();
+      if (this.explorer) {
+        this.explorer.resetToFloor(
+          Math.floor(this.bufW * 0.24),
+          this.world.groundY
+        );
+      }
     }
 
     _syncBufferSize(viewW, viewH) {
@@ -640,9 +652,12 @@
       }
 
       this._updateAtmosphere(dt);
+      if (this.explorer) {
+        this.explorer.updateAmbient(dt, this.world.groundY, this.bufW);
+      }
     }
 
-    updateActive(dt, viewW, viewH) {
+    updateActive(dt, viewW, viewH, playerInput = null) {
       this._syncBufferSize(viewW, viewH);
       this.time += dt;
       this.elapsedSession += dt;
@@ -673,7 +688,16 @@
       this.currentWatts = totalWatts;
       this.energyHarvestedKJ += (totalWatts * dt) / 10;
       this._updateAtmosphere(dt);
-      return overheated;
+
+      let didJump = false;
+      if (this.explorer && playerInput) {
+        const visMinX = Math.max(0, Math.ceil(-this.offsetX / this.scale));
+        const visMaxX = Math.min(this.bufW, Math.floor((viewW - this.offsetX) / this.scale));
+        const res = this.explorer.update(dt, playerInput, this.world.groundY, visMinX, visMaxX);
+        didJump = Boolean(res && res.didJump);
+      }
+
+      return { overheated, didJump };
     }
 
     _spawnHeatParticle(silo, kind) {
@@ -848,6 +872,11 @@
 
       // 13. Monumental golden grain stack, sacks, retaining boards & spills
       this._drawGrainStack(ctx);
+
+      // 13.5. Industrial Explorer character (helmet, work clothes, animations)
+      if (this.explorer) {
+        this.explorer.render(ctx, this.world.groundY);
+      }
 
       // 14. Active steam/ember particles & drifting golden dust motes
       this._drawParticles(ctx);

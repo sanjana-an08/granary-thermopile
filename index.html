@@ -31,7 +31,7 @@
           <button type="button" class="icon-btn" id="btn-ui" title="Hide / Show UI overlay (H)" aria-pressed="false">
             Hide UI
           </button>
-          <button type="button" class="icon-btn" id="btn-debug" title="Toggle diagnostics (D)" aria-pressed="false">
+          <button type="button" class="icon-btn" id="btn-debug" title="Toggle diagnostics (F3)" aria-pressed="false">
             Diag
           </button>
           <button type="button" class="icon-btn" id="btn-pause" title="Pause / Resume (P or Esc)" hidden>
@@ -92,7 +92,7 @@
           </nav>
 
           <p class="hint-line menu-hint">
-            <kbd>Enter</kbd> Play &nbsp;·&nbsp; <kbd>H</kbd> View Scene &nbsp;·&nbsp; <kbd>D</kbd> Diagnostics
+            <kbd>Enter</kbd> Play &nbsp;·&nbsp; <kbd>H</kbd> View Scene &nbsp;·&nbsp; <kbd>F3</kbd> Diagnostics
           </p>
         </div>
       </section>
@@ -151,11 +151,12 @@
           </div>
 
           <div class="controls-strip">
+            <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move</span>
+            <span><kbd>Space</kbd> Jump</span>
             <span><kbd>1</kbd>–<kbd>4</kbd> Vent Silos</span>
             <span><kbd>P</kbd> / <kbd>Esc</kbd> Pause</span>
-            <span><kbd>G</kbd> End Cycle</span>
             <span><kbd>H</kbd> Hide UI</span>
-            <span><kbd>D</kbd> Diagnostics</span>
+            <span><kbd>F3</kbd> Diagnostics</span>
           </div>
 
           <div class="action-row">
@@ -304,12 +305,13 @@
 
       <!-- Active play bottom hint -->
       <footer class="play-hint" id="play-hint" hidden>
-        Click a grain chamber to vent excess heat · <kbd>1</kbd>–<kbd>4</kbd> Vent · <kbd>P</kbd> Pause · <kbd>G</kbd> End Cycle
+        <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move · <kbd>Space</kbd> Jump · Click Silos or <kbd>1</kbd>–<kbd>4</kbd> Vent · <kbd>P</kbd> Pause
       </footer>
     </div>
   </main>
 
   <script src="environment.js" defer></script>
+  <script src="explorer.js" defer></script>
   <script src="game.js" defer></script>
 </body>
 </html>

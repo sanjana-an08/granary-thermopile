@@ -252,6 +252,8 @@
         this._tone(ctx, 185, 130, 0.11, "sawtooth", 0.055, now);
       } else if (kind === "vent") {
         this._noiseBurst(ctx, 0.18, 0.075, now);
+      } else if (kind === "jump") {
+        this._tone(ctx, 210, 410, 0.09, "triangle", 0.055, now);
       } else if (kind === "unlock") {
         this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
         this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
@@ -678,6 +680,8 @@
     }
 
     enter(params = {}) {
+      this.game.pendingJumpPress = false;
+      this.game.canvas.focus({ preventScroll: true });
       if (params.reset) {
         const level = this.game.getActiveLevel();
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
@@ -688,13 +692,19 @@
 
     update(dt) {
       const level = this.game.getActiveLevel();
-      const overheated = this.game.scene.updateActive(
+      const playerInput = this.game.consumePlayerInput();
+      const result = this.game.scene.updateActive(
         dt,
         this.game.surface.width,
-        this.game.surface.height
+        this.game.surface.height,
+        playerInput
       );
+      if (result.didJump) {
+        this.game.sfx.play("jump");
+      }
       this.game.updateTelemetryHUD();
 
+      const overheated = result.overheated;
       // Victory condition: reach level target energy before overheating!
       if (this.game.scene.energyHarvestedKJ >= level.targetEnergyKJ) {
         const unlockedNextId = this.game.saveStore.recordRun(
@@ -885,6 +895,7 @@
       this.debugEnabled = false;
       this.uiHidden = false;
       this.resetArmedTimer = null;
+      this.pendingJumpPress = false;
 
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -1114,14 +1125,38 @@
       if (!s.parallax) this.scene.setPointerParallax(0);
     }
 
+    consumePlayerInput() {
+      const keys = this.input.keysDown;
+      const jumpPressed = this.pendingJumpPress;
+      this.pendingJumpPress = false;
+      return {
+        left: keys.has("KeyA") || keys.has("ArrowLeft"),
+        right: keys.has("KeyD") || keys.has("ArrowRight"),
+        jumpHeld: keys.has("Space") || keys.has("KeyW") || keys.has("ArrowUp"),
+        jumpPressed,
+      };
+    }
+
     _handleGlobalKeyDown(event, repeat) {
-      if (!repeat && event.code === "KeyD") {
+      if (!repeat && event.code === "KeyD" && this.stateManager.current?.name !== STATES.PLAYING) {
+        this.toggleDebug();
+        return;
+      }
+      if (!repeat && event.code === "F3") {
+        event.preventDefault();
         this.toggleDebug();
         return;
       }
       if (!repeat && event.code === "KeyH") {
         this.toggleUI();
         return;
+      }
+      if (
+        !repeat &&
+        this.stateManager.current?.name === STATES.PLAYING &&
+        (event.code === "Space" || event.code === "KeyW" || event.code === "ArrowUp")
+      ) {
+        this.pendingJumpPress = true;
       }
       this.stateManager.current?.onKeyDown(event, repeat);
     }
@@ -1299,13 +1334,17 @@
 
     _renderDiagnostics(ctx) {
       const level = this.getActiveLevel();
+      const exp = this.scene.explorer;
+      const playerLine = exp
+        ? `PLAYER  : ${Math.round(exp.x)},${Math.round(exp.y)} [${exp.animState}]`
+        : `PLAYER  : NONE`;
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
+        playerLine,
         `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
         `PIXEL   : ${this.scene.bufW}x${this.scene.bufH} @ ${this.scene.scale.toFixed(2)}x`,
         `CANVAS  : ${this.surface.width}x${this.surface.height} css @ ${this.surface.dpr}x DPR`,
-        `POINTER : ${Math.round(this.input.pointer.x)}, ${Math.round(this.input.pointer.y)}`,
       ];
 
       ctx.save();
