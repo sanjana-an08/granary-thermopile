@@ -122,9 +122,11 @@
       this.anchor = "headhouse_base";
       this.requiredArrays = [0, 1];
 
-      // Live state
+      // Live state + sequential seal release tracking
       this.progress = 0; // 0..100 avg across required thermopile arrays
       this.fullCount = 0;
+      this.unlockedStages = 0; // sequential seals released (0..requiredArrays.length)
+      this.stageReleaseTimer = 0; // brief rhythmic delay between sequential seal pops
       this.unlocked = false;
       this.openProgress = 0; // 0 closed .. 1 fully slid open
       this.openSpeed = 1.15;
@@ -145,6 +147,8 @@
     reset() {
       this.progress = 0;
       this.fullCount = 0;
+      this.unlockedStages = 0;
+      this.stageReleaseTimer = 0;
       this.unlocked = false;
       this.openProgress = 0;
       this.unlockFlash = 0;
@@ -205,9 +209,10 @@
       this.syncLayout(world, colliders);
 
       let justUnlocked = false;
+      let sealReleased = false;
       let enteredExit = false;
 
-      // Read live energy progress from required thermopile arrays
+      // Read live energy progress & release blast seals strictly in sequential order!
       if (thermopiles && this.requiredArrays.length > 0) {
         let sum = 0;
         let full = 0;
@@ -220,11 +225,32 @@
         this.fullCount = full;
         this.progress = Math.round(sum / this.requiredArrays.length);
 
-        if (!this.unlocked && full >= this.requiredArrays.length) {
+        if (this.stageReleaseTimer > 0) {
+          this.stageReleaseTimer = Math.max(0, this.stageReleaseTimer - dt);
+        }
+
+        // Sequential stage unlocking: Seal 1 (index 0) -> Seal 2 (index 1) -> Seal 3 (index 2)
+        if (
+          !this.unlocked &&
+          this.unlockedStages < this.requiredArrays.length &&
+          this.stageReleaseTimer <= 0
+        ) {
+          const nextReqIdx = this.requiredArrays[this.unlockedStages];
+          const nextArr = thermopiles.arrays[nextReqIdx];
+          if (nextArr && nextArr.state === "FULL") {
+            this.unlockedStages += 1;
+            this.stageReleaseTimer = 0.42; // crisp sequential pause between bolt releases!
+            this.unlockFlash = 0.7;
+            sealReleased = true;
+            this._spawnUnlockBurst(8);
+          }
+        }
+
+        if (!this.unlocked && this.unlockedStages >= this.requiredArrays.length) {
           this.unlocked = true;
           this.unlockFlash = 1;
           justUnlocked = true;
-          this._spawnUnlockBurst();
+          this._spawnUnlockBurst(20);
         }
       }
 
@@ -283,13 +309,13 @@
         }
       }
 
-      return { justUnlocked, enteredExit };
+      return { justUnlocked, sealReleased, enteredExit };
     }
 
-    _spawnUnlockBurst() {
+    _spawnUnlockBurst(count = 18) {
       const cy = this.y - this.height * 0.5;
-      for (let i = 0; i < 18; i += 1) {
-        const ang = (i / 18) * Math.PI * 2;
+      for (let i = 0; i < count; i += 1) {
+        const ang = (i / count) * Math.PI * 2;
         const spd = 22 + Math.random() * 34;
         this.burstParticles.push({
           kind: i % 3 === 0 ? "steam" : "spark",
@@ -415,40 +441,56 @@
       pxRect(ctx, this.x - hdrW * 0.5, hdrY, hdrW, 13, "rgba(16, 15, 18, 0.9)");
       pxRect(ctx, this.x - hdrW * 0.5, hdrY, hdrW, 1, this.unlocked ? DOOR_PAL.openCyan : DOOR_PAL.brassMid);
 
-      // Status indicator bulbs for each required thermopile array
+      // Status indicator bulbs + sequential blast seal status
       const count = this.requiredArrays.length;
-      const bulbGap = 5;
+      const bulbGap = 6;
       const startBX = this.x - ((count - 1) * bulbGap) * 0.5;
       for (let i = 0; i < count; i += 1) {
         const arr = thermopiles ? thermopiles.arrays[this.requiredArrays[i]] : null;
-        const col =
-          arr && arr.state === "FULL"
-            ? DOOR_PAL.openCyan
-            : arr && arr.state === "CHARGING"
-            ? DOOR_PAL.orangeCore
-            : DOOR_PAL.lockRed;
-        pxRect(ctx, startBX + i * bulbGap - 1.5, hdrY + 2, 3, 3, col);
+        const isStageReleased = i < this.unlockedStages;
+        const isCurrentTarget = i === this.unlockedStages && !this.unlocked;
+        const col = isStageReleased
+          ? DOOR_PAL.openCyan
+          : arr && arr.state === "FULL"
+          ? DOOR_PAL.goldBright
+          : isCurrentTarget && arr && arr.state === "CHARGING"
+          ? DOOR_PAL.orangeCore
+          : DOOR_PAL.lockRed;
+        pxRect(ctx, startBX + i * bulbGap - 2, hdrY + 2, 4, 3, col);
+        if (isCurrentTarget) {
+          pxDot(ctx, startBX + i * bulbGap - 1, hdrY + 1, DOOR_PAL.goldCore);
+        }
+      }
+
+      // Sequential steel locking bolts retracting across closed doors one by one!
+      if (!this.unlocked) {
+        for (let i = 0; i < count; i += 1) {
+          if (i < this.unlockedStages) continue; // retracted!
+          const boltY = innerT + 5 + i * 7;
+          pxRect(ctx, innerL + 4, boltY, innerW - 8, 2, DOOR_PAL.lockRed);
+          pxRect(ctx, this.x - 1, boltY - 1, 2, 4, DOOR_PAL.goldBright);
+        }
       }
 
       // Energy progress bar inside header
       const barW = 24;
       const barX = this.x - barW * 0.5;
-      pxRect(ctx, barX, hdrY + 6, barW, 2, DOOR_PAL.iron1);
+      pxRect(ctx, barX, hdrY + 7, barW, 2, DOOR_PAL.iron1);
       pxRect(
         ctx,
         barX,
-        hdrY + 6,
+        hdrY + 7,
         Math.round(barW * (this.progress / 100)),
         2,
         this.unlocked ? DOOR_PAL.openCyan : DOOR_PAL.goldBright
       );
 
-      // Crisp floating EXIT / progress text above header
+      // Crisp floating EXIT / sequential lock stage text above header
       if (this.unlocked) {
         const bob = Math.sin(this.time * 5) > 0 ? -1 : 0;
         drawText(ctx, "EXIT", this.x, hdrY - 7 + bob, DOOR_PAL.openCyan);
       } else {
-        drawText(ctx, `${this.progress}%`, this.x, hdrY - 7, DOOR_PAL.goldBright);
+        drawText(ctx, `${this.unlockedStages}/${count}`, this.x, hdrY - 7, DOOR_PAL.goldBright);
       }
 
       // Unlock steam/spark burst particles

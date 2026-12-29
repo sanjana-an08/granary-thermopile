@@ -45,6 +45,8 @@
     D: ["110", "101", "101", "101", "110"],
     E: ["111", "100", "110", "100", "111"],
     F: ["111", "100", "110", "100", "100"],
+    H: ["101", "101", "111", "101", "101"],
+    M: ["101", "111", "111", "101", "101"],
     I: ["111", "010", "010", "010", "111"],
     J: ["001", "001", "001", "101", "111"],
     K: ["101", "110", "100", "110", "101"],
@@ -309,6 +311,7 @@
         maxBounces: 8,
         age: 0,
         maxAge: 4.8,
+        sourceEmberId: n.id,
         targetArray: n.targetSilo,
         energyKJ: n.energyKJ,
         chargeAmt: n.chargeAmt,
@@ -484,43 +487,67 @@
               if (dist <= captureR) {
                 const reqBounces = thermopiles.getMinBounces(arr.index);
                 if (p.bounces >= reqBounces) {
-                  // VALID PRECISION INDIRECT REBOUND -> COLLECT ENERGY & CHARGE ARRAY!
-                  const comboBonus = p.bounces >= 3 ? 8 : p.bounces >= 2 ? 4 : 0;
-                  const earnedKJ = p.energyKJ + comboBonus;
-                  arrivals.push({
-                    targetArray: arr.index,
-                    energyKJ: earnedKJ,
-                    chargeAmt: p.chargeAmt,
-                    cooling: p.cooling,
-                    bounces: p.bounces,
-                    x: arr.x,
-                    y: arr.y,
-                  });
+                  // Check whether this array requires a different cooling ember source
+                  const minDistinct = thermopiles.getMinDistinctEmbers(arr.index);
+                  const isDupSource =
+                    minDistinct > 1 &&
+                    arr.sourceEmbers &&
+                    arr.sourceEmbers.has(p.sourceEmberId) &&
+                    arr.sourceEmbers.size < minDistinct &&
+                    arr.state !== "FULL";
 
-                  for (let k = 0; k < 16; k += 1) {
-                    const ang = (k / 16) * Math.PI * 2;
-                    const spd = 18 + Math.random() * 38;
-                    this.particles.push({
-                      kind: k % 2 === 0 ? "cool" : "ember",
+                  if (isDupSource) {
+                    rejectedCount += 1;
+                    thermopiles.triggerReject(arr.index);
+                    this._spawnRejectSparks(arr.x, arr.y);
+                    this.popups.push({
+                      text: "OTHER E",
+                      x: arr.x,
+                      y: arr.y - 14,
+                      life: 0,
+                      maxLife: 1.05,
+                      color: EMBER_PAL.goldBright,
+                    });
+                  } else {
+                    // VALID PRECISION INDIRECT REBOUND -> COLLECT ENERGY & CHARGE ARRAY!
+                    const comboBonus = p.bounces >= 3 ? 8 : p.bounces >= 2 ? 4 : 0;
+                    const earnedKJ = p.energyKJ + comboBonus;
+                    arrivals.push({
+                      sourceEmberId: p.sourceEmberId,
+                      targetArray: arr.index,
+                      energyKJ: earnedKJ,
+                      chargeAmt: p.chargeAmt,
+                      cooling: p.cooling,
+                      bounces: p.bounces,
                       x: arr.x,
                       y: arr.y,
-                      vx: Math.cos(ang) * spd,
-                      vy: Math.sin(ang) * spd - 8,
+                    });
+
+                    for (let k = 0; k < 16; k += 1) {
+                      const ang = (k / 16) * Math.PI * 2;
+                      const spd = 18 + Math.random() * 38;
+                      this.particles.push({
+                        kind: k % 2 === 0 ? "cool" : "ember",
+                        x: arr.x,
+                        y: arr.y,
+                        vx: Math.cos(ang) * spd,
+                        vy: Math.sin(ang) * spd - 8,
+                        life: 0,
+                        maxLife: 0.44 + Math.random() * 0.28,
+                        size: k % 3 === 0 ? 2 : 1,
+                      });
+                    }
+
+                    const bonusTxt = p.bounces >= 2 ? `${p.bounces}x +${earnedKJ}KJ` : `+${p.chargeAmt}%`;
+                    this.popups.push({
+                      text: bonusTxt,
+                      x: arr.x,
+                      y: arr.y - 12,
                       life: 0,
-                      maxLife: 0.44 + Math.random() * 0.28,
-                      size: k % 3 === 0 ? 2 : 1,
+                      maxLife: 1.1,
+                      color: p.bounces >= 3 ? EMBER_PAL.coreWhite : EMBER_PAL.coolTint,
                     });
                   }
-
-                  const bonusTxt = p.bounces >= 2 ? `${p.bounces}x +${earnedKJ}KJ` : `+${p.chargeAmt}%`;
-                  this.popups.push({
-                    text: bonusTxt,
-                    x: arr.x,
-                    y: arr.y - 12,
-                    life: 0,
-                    maxLife: 1.1,
-                    color: p.bounces >= 3 ? EMBER_PAL.coreWhite : EMBER_PAL.coolTint,
-                  });
                 } else {
                   // TOO FEW BOUNCES (DIRECT OR UNDER-BOUNCED) -> STRICTLY REJECTED!
                   rejectedCount += 1;
@@ -828,6 +855,8 @@
 
           if (hovered || n.nearPlayer) {
             drawTinyText(ctx, "F", x, coreY - 12, EMBER_PAL.coreWhite);
+          } else if (this.nodes.length > 1) {
+            drawTinyText(ctx, `${n.id + 1}`, x, y + 2, EMBER_PAL.goldMid);
           }
         } else {
           pxRect(ctx, x - 2, coreY - 3, 4, 6, EMBER_PAL.emberDark);

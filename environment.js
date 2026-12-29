@@ -1200,7 +1200,11 @@
           pulseArrivals += 1;
           this.energyHarvestedKJ += arr.energyKJ;
           if (this.thermopiles) {
-            const chargeRes = this.thermopiles.addCharge(arr.targetArray, arr.chargeAmt);
+            const chargeRes = this.thermopiles.addCharge(
+              arr.targetArray,
+              arr.chargeAmt,
+              arr.sourceEmberId
+            );
             if (chargeRes.becameFull) becameFullCount += 1;
           }
           const silo = this.silos[arr.targetArray];
@@ -1227,10 +1231,12 @@
       }
 
       let justUnlockedDoor = false;
+      let sealReleased = false;
       let enteredExit = false;
       if (this.door) {
         const doorRes = this.door.update(dt, this.world, this.colliders, this.thermopiles, this.explorer);
         justUnlockedDoor = doorRes.justUnlocked;
+        sealReleased = doorRes.sealReleased;
         enteredExit = doorRes.enteredExit;
       }
 
@@ -1243,6 +1249,7 @@
         rejectedCount,
         becameFullCount,
         justUnlockedDoor,
+        sealReleased,
         enteredExit,
         hazardHit,
       };

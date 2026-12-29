@@ -128,6 +128,7 @@
       this.activeArrayIndices = null; // null = all arrays active
       this.activeBumperCount = null; // null = all bumpers active
       this.arrayMinBounces = [1, 1, 1, 1]; // per-array minimum indirect rebounds required
+      this.arrayMinDistinctEmbers = [1, 1, 1, 1]; // unique cooling ember sources required
       this.arrayAdjustedOnce = false; // milestone for tutorial checklist
       this.bumperAdjustedOnce = false;
       this.reset();
@@ -144,6 +145,9 @@
       this.arrayMinBounces = Array.isArray(options.minBouncesPerArray)
         ? [...options.minBouncesPerArray]
         : [1, 1, 1, 1];
+      this.arrayMinDistinctEmbers = Array.isArray(options.minDistinctEmbersPerArray)
+        ? [...options.minDistinctEmbersPerArray]
+        : [1, 1, 1, 1];
       this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
       this.selectedBumperIndex = 0;
       this.reset();
@@ -151,6 +155,10 @@
 
     getMinBounces(idx) {
       return this.arrayMinBounces[idx] !== undefined ? this.arrayMinBounces[idx] : 1;
+    }
+
+    getMinDistinctEmbers(idx) {
+      return this.arrayMinDistinctEmbers[idx] !== undefined ? this.arrayMinDistinctEmbers[idx] : 1;
     }
 
     isArrayActive(idx) {
@@ -172,6 +180,7 @@
         rejectFlash: 0,
         adjustFlash: 0,
         pulsePhase: idx * 1.1,
+        sourceEmbers: new Set(), // unique cooling ember IDs that fed this array
       }));
       this.bumperAngles = this.tutorialMode
         ? [-12, 8, -28, 36, 0, 24, -24]
@@ -427,16 +436,37 @@
       return -1;
     }
 
-    // Add valid indirect charge to a thermopile array
-    addCharge(idx, amount) {
+    // Add valid indirect charge to a thermopile array, enforcing unique cooling embers when required
+    addCharge(idx, amount, sourceEmberId = 0) {
       const a = this.arrays[idx];
-      if (!a) return { becameFull: false, state: "INACTIVE" };
+      if (!a) return { becameFull: false, rejectedDuplicate: false, state: "INACTIVE" };
+
+      const minDistinct = this.getMinDistinctEmbers(idx);
+      if (
+        minDistinct > 1 &&
+        a.sourceEmbers.has(sourceEmberId) &&
+        a.sourceEmbers.size < minDistinct &&
+        a.state !== "FULL"
+      ) {
+        a.rejectFlash = 1;
+        return {
+          becameFull: false,
+          rejectedDuplicate: true,
+          state: a.state,
+          charge: Math.round(a.charge),
+        };
+      }
+
+      a.sourceEmbers.add(sourceEmberId);
       const prevState = a.state;
-      a.charge = clamp(a.charge + amount, 0, 100);
+      // Cap at 99% until required distinct cooling embers have all contributed
+      const maxBeforeDistinct = a.sourceEmbers.size < minDistinct ? 95 : 100;
+      a.charge = clamp(a.charge + amount, 0, maxBeforeDistinct);
       a.flash = 1;
       a.state = a.charge >= 100 ? "FULL" : a.charge > 0 ? "CHARGING" : "INACTIVE";
       return {
         becameFull: prevState !== "FULL" && a.state === "FULL",
+        rejectedDuplicate: false,
         state: a.state,
         charge: Math.round(a.charge),
       };

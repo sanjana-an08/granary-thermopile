@@ -102,6 +102,7 @@
         activeArrayIndices: null,
         activeBumperCount: 6,
         minBouncesPerArray: [1, 2, 2, 1],
+        minDistinctEmbersPerArray: [2, 1, 1, 1], // BIN 01 requires BOTH embers #1 & #2!
       },
       door: {
         anchor: "east_ledge",
@@ -163,6 +164,7 @@
         activeArrayIndices: null,
         activeBumperCount: 7,
         minBouncesPerArray: [2, 2, 3, 2],
+        minDistinctEmbersPerArray: [2, 1, 1, 2], // BIN 01 & BIN 04 each have 2 distinct embers!
       },
       door: {
         anchor: "mid_left",
@@ -387,6 +389,9 @@
         this._tone(ctx, 293.66, 440, 0.16, "triangle", 0.08, now + 0.05);
         this._tone(ctx, 440, 587.33, 0.18, "triangle", 0.08, now + 0.18);
         this._tone(ctx, 587.33, 880, 0.34, "sine", 0.09, now + 0.32);
+      } else if (kind === "sealPop") {
+        this._noiseBurst(ctx, 0.1, 0.05, now);
+        this._tone(ctx, 392, 659.25, 0.14, "triangle", 0.075, now + 0.03);
       } else if (kind === "unlock") {
         this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
         this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
@@ -875,6 +880,8 @@
       }
       if (result.justUnlockedDoor) {
         this.game.sfx.play("doorOpen");
+      } else if (result.sealReleased) {
+        this.game.sfx.play("sealPop");
       } else if (result.becameFullCount > 0) {
         this.game.sfx.play("arrayFull");
       } else if (result.pulseArrivals > 0) {
@@ -1461,6 +1468,44 @@
           : `HP ${hp}/${this.scene.maxPlayerHP} · ${energy} kJ`;
       }
 
+      // Separate per-array charging indicators panel (Levels 2 & 3)
+      const arraysHud = document.getElementById("arrays-hud");
+      if (arraysHud) {
+        const showArrays =
+          !level.isTutorial && this.stateManager.current?.name === STATES.PLAYING;
+        arraysHud.hidden = !showArrays;
+        if (showArrays && this.scene.thermopiles && this.scene.door) {
+          const tpSys = this.scene.thermopiles;
+          const door = this.scene.door;
+          const html = tpSys.arrays
+            .map((a) => {
+              const reqPos = door.requiredArrays.indexOf(a.index);
+              const isReleased = reqPos !== -1 && reqPos < door.unlockedStages;
+              const minD = tpSys.getMinDistinctEmbers(a.index);
+              const haveD = a.sourceEmbers ? a.sourceEmbers.size : 0;
+              const pips =
+                minD > 1
+                  ? Array.from({ length: minD }, (_, k) => (k < haveD ? "●" : "○")).join("")
+                  : "";
+              const badge =
+                reqPos !== -1
+                  ? `<span class="arr-seal ${isReleased ? "is-open" : ""}">S${reqPos + 1}</span>`
+                  : "";
+              const status = a.state === "FULL" ? "FULL" : `${Math.round(a.charge)}%`;
+              return `<div class="arr-meter ${a.state === "FULL" ? "is-full" : ""} ${isReleased ? "is-released" : ""}">
+                <div class="arr-meter-top"><span>BIN 0${a.index + 1}</span>${badge}</div>
+                <div class="arr-bar"><div class="arr-bar-fill" style="width:${Math.round(a.charge)}%"></div></div>
+                <div class="arr-meter-bot"><span>${status}</span><span class="arr-pips">${pips}</span></div>
+              </div>`;
+            })
+            .join("");
+          if (this._lastArraysHudHTML !== html) {
+            this._lastArraysHudHTML = html;
+            arraysHud.innerHTML = html;
+          }
+        }
+      }
+
       // Live progressive checklist & 4-step guidance inside the controlled tutorial level
       const checklist = document.getElementById("tutorial-checklist");
       if (checklist) {
@@ -1777,6 +1822,11 @@
       const checklist = document.getElementById("tutorial-checklist");
       if (checklist && stateName !== STATES.PLAYING) {
         checklist.hidden = true;
+      }
+
+      const arraysHud = document.getElementById("arrays-hud");
+      if (arraysHud && stateName !== STATES.PLAYING) {
+        arraysHud.hidden = true;
       }
     }
 
