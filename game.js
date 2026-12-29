@@ -59,6 +59,7 @@
         anchor: "headhouse_base",
         requiredArrays: [0],
       },
+      hoppers: [],
       embers: {
         energyPerPulseKJ: 20,
         chargePerPulse: 50,
@@ -104,6 +105,11 @@
         anchor: "east_ledge",
         requiredArrays: [0, 1, 2],
       },
+      hoppers: [
+        { mode: "horizontal", anchor: "courtyard_floor", speed: 0.34, phase: 0.1 },
+        { mode: "vertical", anchor: "silo_vertical", speed: 0.42, phase: 0.35 },
+        { mode: "cycle", anchor: "mid_gallery_cycle", speed: 0.32, phase: 0.6 },
+      ],
       embers: {
         energyPerPulseKJ: 14,
         chargePerPulse: 25,
@@ -159,6 +165,12 @@
         anchor: "mid_left",
         requiredArrays: [0, 1, 2],
       },
+      hoppers: [
+        { mode: "cycle", anchor: "courtyard_floor", speed: 0.42, phase: 0.0 },
+        { mode: "vertical", anchor: "silo_vertical", speed: 0.52, phase: 0.25 },
+        { mode: "cycle", anchor: "mid_gallery_cycle", speed: 0.4, phase: 0.5 },
+        { mode: "horizontal", anchor: "east_patrol", speed: 0.46, phase: 0.75 },
+      ],
       embers: {
         energyPerPulseKJ: 15,
         chargePerPulse: 20,
@@ -378,6 +390,9 @@
         this._tone(ctx, 659.25, 659.25, 0.24, "sine", 0.09, now + 0.18);
       } else if (kind === "fail") {
         this._tone(ctx, 240, 110, 0.28, "sawtooth", 0.06, now);
+      } else if (kind === "hazardHit") {
+        this._noiseBurst(ctx, 0.16, 0.09, now);
+        this._tone(ctx, 160, 72, 0.2, "sawtooth", 0.08, now);
       }
     }
 
@@ -816,6 +831,7 @@
         this.game.scene.configureThermopiles(level.thermopiles || {});
         this.game.scene.configureEmbers(level.embers);
         this.game.scene.configureDoor(level.door);
+        this.game.scene.configureHoppers(level.hoppers || []);
         this.game.scene.resetSilos();
       }
       this.game.updateTelemetryHUD();
@@ -861,7 +877,24 @@
       } else if (result.pulseArrivals > 0) {
         this.game.sfx.play("arrive");
       }
+      if (result.hazardHit) {
+        this.game.sfx.play("hazardHit");
+      }
       this.game.updateTelemetryHUD();
+
+      if (this.game.scene.playerHP <= 0) {
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.sfx.play("fail");
+        this.game.stateManager.transition(STATES.GAME_OVER, {
+          victory: false,
+          levelId: level.id,
+          unlockedNextId: null,
+          reason: "Explorer knocked out by a clogged auger hopper! Avoid moving hoppers.",
+          energyKJ: this.game.scene.energyHarvestedKJ,
+          elapsed: this.game.scene.elapsedSession,
+        });
+        return;
+      }
 
       const overheated = result.overheated;
       // Victory condition: enter unlocked exit door -> play celebration anim -> transition!
@@ -1175,6 +1208,7 @@
       this.scene.configureThermopiles(LEVELS[0].thermopiles || {});
       this.scene.configureEmbers(LEVELS[0].embers);
       this.scene.configureDoor(LEVELS[0].door);
+      this.scene.configureHoppers(LEVELS[0].hoppers || []);
 
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -1418,10 +1452,10 @@
       const el = document.getElementById("hud-telemetry");
       if (el) {
         const energy = formatNumber(this.scene.energyHarvestedKJ, 0);
-        const load = Math.round(this.scene.averageLoad());
+        const hp = this.scene.playerHP;
         el.textContent = level.isTutorial
           ? `${energy} kJ · Training Mode`
-          : `${energy} kJ · ${load}% Load`;
+          : `HP ${hp}/${this.scene.maxPlayerHP} · ${energy} kJ`;
       }
 
       // Live progressive checklist & 4-step guidance inside the controlled tutorial level

@@ -369,6 +369,16 @@
           ? new window.AuxiliaryDoorSystem()
           : null;
 
+      // Cycling & moving clogged hopper obstacles (disabled in tutorial!)
+      this.hoppers =
+        typeof window.CloggedHopperSystem === "function"
+          ? new window.CloggedHopperSystem()
+          : null;
+
+      this.shakeTimer = 0;
+      this.playerHP = 3;
+      this.maxPlayerHP = 3;
+
       // In-world level completion celebration animation state
       this.completionAnim = null;
 
@@ -419,6 +429,13 @@
       if (this.door) {
         this.door.configure(doorConfig);
         this.door.syncLayout(this.world, this.colliders);
+      }
+    }
+
+    configureHoppers(hopperDefs = []) {
+      if (this.hoppers) {
+        this.hoppers.configure(hopperDefs);
+        this.hoppers.syncLayout(this.world);
       }
     }
 
@@ -559,6 +576,12 @@
         this.door.reset();
         this.door.syncLayout(this.world, this.colliders);
       }
+      if (this.hoppers) {
+        this.hoppers.reset();
+        this.hoppers.syncLayout(this.world);
+      }
+      this.shakeTimer = 0;
+      this.playerHP = this.maxPlayerHP;
     }
 
     _syncBufferSize(viewW, viewH) {
@@ -1084,6 +1107,9 @@
       if (this.door) {
         this.door.update(dt, this.world, this.colliders, this.thermopiles, null);
       }
+      if (this.hoppers) {
+        this.hoppers.update(dt, this.world, null);
+      }
     }
 
     updateActive(dt, viewW, viewH, playerInput = null) {
@@ -1185,6 +1211,21 @@
         }
       }
 
+      if (this.shakeTimer > 0) {
+        this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      }
+
+      let hazardHit = false;
+      if (this.hoppers) {
+        const hopRes = this.hoppers.update(dt, this.world, this.explorer);
+        if (hopRes.playerHit && this.explorer && this.explorer.invulnTimer <= 0) {
+          hazardHit = true;
+          this.shakeTimer = 0.28;
+          this.playerHP = Math.max(0, this.playerHP - 1);
+          this.explorer.applyKnockback(hopRes.playerHit.pushDir);
+        }
+      }
+
       let justUnlockedDoor = false;
       let enteredExit = false;
       if (this.door) {
@@ -1203,6 +1244,7 @@
         becameFullCount,
         justUnlockedDoor,
         enteredExit,
+        hazardHit,
       };
     }
 
@@ -1417,6 +1459,11 @@
         this.door.render(ctx, this.thermopiles);
       }
 
+      // 13.48. Cycling & moving Clogged Auger Hopper obstacles
+      if (this.hoppers) {
+        this.hoppers.render(ctx);
+      }
+
       // 13.5. Industrial Explorer character (fades into open exit portal during completion anim)
       if (this.explorer) {
         const portalFade = this.completionAnim
@@ -1462,7 +1509,10 @@
         this._drawEdgeVignette(ctx, W, H);
       }
 
-      // Blit pixel buffer crisply to the display canvas
+      // Blit pixel buffer crisply to the display canvas (with subtle shake on hopper impact!)
+      const shakeMag = this.shakeTimer > 0 ? this.shakeTimer * 18 : 0;
+      const sx = shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0;
+      const sy = shakeMag > 0 ? (Math.random() - 0.5) * shakeMag : 0;
       displayCtx.save();
       displayCtx.imageSmoothingEnabled = false;
       displayCtx.fillStyle = PAL.iron0;
@@ -1473,8 +1523,8 @@
         0,
         W,
         H,
-        Math.round(this.offsetX),
-        Math.round(this.offsetY),
+        Math.round(this.offsetX + sx),
+        Math.round(this.offsetY + sy),
         Math.round(W * this.scale),
         Math.round(H * this.scale)
       );

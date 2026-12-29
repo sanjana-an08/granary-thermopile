@@ -127,6 +127,16 @@
       this.dustTimer = 0;
       this.dustParticles = [];
       this.shadowY = 226;
+      this.invulnTimer = 0; // brief immunity blink after hitting a clogged hopper
+    }
+
+    applyKnockback(pushDir) {
+      this.vx = pushDir * 115;
+      this.vy = -125;
+      this.grounded = false;
+      this.onSlope = false;
+      this.invulnTimer = 1.25;
+      this._spawnDustBurst(8, 1.3);
     }
 
     resetToFloor(startX, groundY) {
@@ -146,6 +156,7 @@
       this.animState = "IDLE";
       this.walkCycle = 0;
       this.dustParticles = [];
+      this.invulnTimer = 0;
       this.initialized = true;
     }
 
@@ -163,6 +174,9 @@
       this.animState = "IDLE";
       this.animTime += dt;
       this._updateBlink(dt);
+      if (this.invulnTimer > 0) {
+        this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+      }
       this._updateDust(dt);
     }
 
@@ -173,6 +187,9 @@
 
       this.animTime += dt;
       this._updateBlink(dt);
+      if (this.invulnTimer > 0) {
+        this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+      }
 
       const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 
@@ -539,6 +556,12 @@
         backArmY = -4;
       }
 
+      // Blink gently while briefly invulnerable after a hopper collision
+      if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 14) % 2 === 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.42;
+      }
+
       ctx.save();
       ctx.translate(cx, baseY);
       ctx.scale(this.facing, 1);
@@ -620,6 +643,9 @@
       pxRect(ctx, frontArmX, torsoTop + 7 + frontArmY, 3, 2, EXP_PAL.glove);
 
       ctx.restore();
+      if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 14) % 2 === 0) {
+        ctx.restore();
+      }
     }
   }
 
