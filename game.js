@@ -801,24 +801,43 @@
 
     onPointerMove(point) {
       const tp = this.game.scene.thermopiles;
+      if (tp && tp.draggingBumperIndex !== -1) {
+        this.game.scene.dragRotateBumper(tp.draggingBumperIndex, point);
+        return;
+      }
       if (tp && tp.draggingIndex !== -1) {
         this.game.scene.aimThermopile(tp.draggingIndex, point);
         return;
       }
 
-      const tpIdx = this.game.scene.hitTestThermopile(point);
+      const bIdx = this.game.scene.hitTestBumper(point);
+      if (tp) tp.hoveredBumperIndex = bIdx;
+
+      const tpIdx = bIdx === -1 ? this.game.scene.hitTestThermopile(point) : -1;
       if (tp) tp.hoveredIndex = tpIdx;
 
-      const emberIdx = tpIdx === -1 ? this.game.scene.hitTestEmber(point) : -1;
+      const emberIdx = bIdx === -1 && tpIdx === -1 ? this.game.scene.hitTestEmber(point) : -1;
       if (this.game.scene.embers) {
         this.game.scene.embers.hoveredNodeId = emberIdx;
       }
       this.game.scene.hoveredSiloIndex =
-        tpIdx === -1 && emberIdx === -1 ? this.game.scene.hitTest(point) : -1;
+        bIdx === -1 && tpIdx === -1 && emberIdx === -1 ? this.game.scene.hitTest(point) : -1;
     }
 
     onPointerDown(point, event) {
       const tp = this.game.scene.thermopiles;
+
+      // Priority 1: Drag-rotate angled Bumper Walls
+      const bIdx = this.game.scene.hitTestBumper(point);
+      if (tp && bIdx !== -1) {
+        tp.selectBumperByIndex(bIdx);
+        tp.draggingBumperIndex = bIdx;
+        this.game.scene.dragRotateBumper(bIdx, point);
+        this.game.sfx.play("click");
+        return;
+      }
+
+      // Priority 2: Drag-tilt Silo-Chute Thermopile Arrays
       const tpIdx = this.game.scene.hitTestThermopile(point);
       if (tp && tpIdx !== -1) {
         tp.selectByIndex(tpIdx);
@@ -828,12 +847,14 @@
         return;
       }
 
+      // Priority 3: Activate Cooling Ember (Shift+Click tests direct unbounced rejection!)
       const emberIdx = this.game.scene.hitTestEmber(point);
       if (emberIdx !== -1 && this.game.scene.activateEmber(emberIdx, { directTest: Boolean(event && event.shiftKey) })) {
         this.game.sfx.play("pulse");
         return;
       }
 
+      // Priority 4: Emergency vent silo
       const index = this.game.scene.hitTest(point);
       this.game.scene.hoveredSiloIndex = index;
       if (index !== -1 && this.game.scene.ventSilo(index)) {
@@ -844,18 +865,15 @@
     onPointerUp() {
       if (this.game.scene.thermopiles) {
         this.game.scene.thermopiles.draggingIndex = -1;
+        this.game.scene.thermopiles.draggingBumperIndex = -1;
       }
     }
 
     onKeyDown(event, repeat) {
       if (repeat) return;
-      if (event.code === "Tab" || event.code === "BracketRight") {
+      if (event.code === "Tab" || event.code === "KeyB") {
         event.preventDefault();
-        this.game.scene.thermopiles?.selectNext(1);
-        this.game.sfx.play("click");
-      } else if (event.code === "BracketLeft") {
-        event.preventDefault();
-        this.game.scene.thermopiles?.selectNext(-1);
+        this.game.scene.thermopiles?.selectNextBumper(1);
         this.game.sfx.play("click");
       } else if (event.code === "KeyP" || event.code === "Escape") {
         this.game.sfx.play("click");
@@ -1246,8 +1264,10 @@
         jumpPressed,
         interactPressed,
         directTest: keys.has("ShiftLeft") || keys.has("ShiftRight"),
-        tiltLeft: keys.has("KeyQ"),
-        tiltRight: keys.has("KeyR"),
+        bumperLeft: keys.has("KeyQ"),
+        bumperRight: keys.has("KeyE"),
+        tiltLeft: keys.has("BracketLeft"),
+        tiltRight: keys.has("BracketRight"),
       };
     }
 
@@ -1260,10 +1280,19 @@
           if (!tp) return;
           e.preventDefault();
           const pt = this.surface.toCanvasPoint(e.clientX, e.clientY);
-          const hit = this.scene.hitTestThermopile(pt);
-          const targetIdx = hit !== -1 ? hit : tp.selectedIndex;
-          tp.selectByIndex(targetIdx);
-          tp.adjustAngle(targetIdx, e.deltaY > 0 ? 4 : -4);
+          const bHit = this.scene.hitTestBumper(pt);
+          if (bHit !== -1) {
+            tp.selectBumperByIndex(bHit);
+            tp.adjustBumperAngle(bHit, e.deltaY > 0 ? 4 : -4);
+            return;
+          }
+          const aHit = this.scene.hitTestThermopile(pt);
+          if (aHit !== -1) {
+            tp.selectByIndex(aHit);
+            tp.adjustAngle(aHit, e.deltaY > 0 ? 4 : -4);
+            return;
+          }
+          tp.adjustBumperAngle(tp.selectedBumperIndex, e.deltaY > 0 ? 4 : -4);
         },
         { passive: false }
       );
@@ -1290,7 +1319,11 @@
       ) {
         this.pendingJumpPress = true;
       }
-      if (!repeat && this.stateManager.current?.name === STATES.PLAYING && event.code === "KeyE") {
+      if (
+        !repeat &&
+        this.stateManager.current?.name === STATES.PLAYING &&
+        event.code === "KeyF"
+      ) {
         this.pendingInteractPress = true;
       }
       this.stateManager.current?.onKeyDown(event, repeat);
@@ -1477,16 +1510,19 @@
       const readyCount = embSys ? embSys.nodes.filter((n) => n.ready).length : 0;
       const totalEmbers = embSys ? embSys.nodes.length : 0;
       const pulseCount = embSys ? embSys.pulses.length : 0;
-      const tpSum = this.scene.thermopiles
-        ? this.scene.thermopiles.getSummary()
-        : { fullCount: 0, chargingCount: 0, avgPct: 0 };
+      const tpSys = this.scene.thermopiles;
+      const tpSum = tpSys ? tpSys.getSummary() : { fullCount: 0, chargingCount: 0, avgPct: 0 };
+      const selB = tpSys && tpSys.bumpers[tpSys.selectedBumperIndex];
+      const bumperLine = selB
+        ? `BUMPER  : #${selB.id + 1} (${Math.round(selB.angleDeg)}°) · Q/E or Drag`
+        : `BUMPER  : NONE`;
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
+        bumperLine,
         `ARRAYS  : ${tpSum.fullCount}/4 FULL · ${tpSum.avgPct}% avg charge`,
         `EMBERS  : ${readyCount}/${totalEmbers} ready · ${pulseCount} pulses`,
-        `SOLIDS  : ${this.scene.colliders.length} colliders (hitboxes ON)`,
       ];
 
       ctx.save();

@@ -129,6 +129,7 @@
       this.nodes = [];
       this.pulses = [];
       this.particles = [];
+      this.ripples = [];
       this.popups = [];
       this.time = 0;
       this.hoveredNodeId = -1;
@@ -178,6 +179,7 @@
       }));
       this.pulses = [];
       this.particles = [];
+      this.ripples = [];
       this.popups = [];
       this.hoveredNodeId = -1;
     }
@@ -286,11 +288,10 @@
         vx: (dx / dist) * speed,
         vy: (dy / dist) * speed,
         bounces: 0,
-        maxBounces: 4,
+        maxBounces: 6,
         age: 0,
-        maxAge: 3.4,
+        maxAge: 4.2,
         targetArray: n.targetSilo,
-        guidedAfterBounce: !directTest,
         energyKJ: n.energyKJ,
         chargeAmt: n.chargeAmt,
         cooling: n.cooling,
@@ -401,55 +402,56 @@
             p.bounces += 1;
             p.lastBumperId = 100;
             bounceCount += 1;
-            this._spawnBounceSparks(p.x, p.y);
+            this._spawnReflectionRipple(p.x, p.y, 1, 0, p.bounces);
           } else if (p.x >= maxX && p.vx > 0) {
             p.x = maxX;
             p.vx = -Math.abs(p.vx);
             p.bounces += 1;
             p.lastBumperId = 101;
             bounceCount += 1;
-            this._spawnBounceSparks(p.x, p.y);
+            this._spawnReflectionRipple(p.x, p.y, -1, 0, p.bounces);
           } else if (p.y <= minY && p.vy < 0) {
             p.y = minY;
             p.vy = Math.abs(p.vy);
             p.bounces += 1;
             p.lastBumperId = 102;
             bounceCount += 1;
-            this._spawnBounceSparks(p.x, p.y);
+            this._spawnReflectionRipple(p.x, p.y, 0, 1, p.bounces);
           } else if (p.y >= maxY) {
-            // Fizzles harmlessly on ground floor
             this._spawnRejectSparks(p.x, p.y);
             consumed = true;
             break;
           }
 
-          // 2. Check angled/horizontal brass-iron Bumper Wall collisions (true specular reflection!)
+          // 2. Pure specular reflection against rotatable angled Bumper Walls (both sides!)
           if (thermopiles) {
             for (const b of thermopiles.bumpers) {
-              if (b.id === p.lastBumperId) continue;
               const dist = pointToSegmentDist(p.x, p.y, b.x0, b.y0, b.x1, b.y1);
+              if (b.id === p.lastBumperId) {
+                // Allow re-bouncing off the same bumper once pulse clears its face
+                if (dist > 10) p.lastBumperId = -1;
+                continue;
+              }
               if (dist <= 4.5) {
-                const dot = p.vx * b.nx + p.vy * b.ny;
-                p.vx = p.vx - 2 * dot * b.nx;
-                p.vy = p.vy - 2 * dot * b.ny;
+                let nx = b.nx;
+                let ny = b.ny;
+                // Flip normal so reflection works accurately on BOTH faces of the bumper
+                let dot = p.vx * nx + p.vy * ny;
+                if (dot > 0) {
+                  nx = -nx;
+                  ny = -ny;
+                  dot = -dot;
+                }
+                p.vx = p.vx - 2 * dot * nx;
+                p.vy = p.vy - 2 * dot * ny;
+                // Push slightly clear of bumper face to avoid double-triggering
+                p.x += nx * 2.5;
+                p.y += ny * 2.5;
                 p.bounces += 1;
                 p.lastBumperId = b.id;
                 bounceCount += 1;
                 thermopiles.triggerBumperFlash(b.id);
-                this._spawnBounceSparks(p.x, p.y);
-
-                // Gently steer rebounded pulse toward target array so bank shots feel responsive!
-                if (p.guidedAfterBounce) {
-                  const arr = thermopiles.arrays[p.targetArray];
-                  if (arr) {
-                    const adx = arr.x - p.x;
-                    const ady = arr.y - p.y;
-                    const alen = Math.max(1, Math.hypot(adx, ady));
-                    const curSpd = Math.hypot(p.vx, p.vy);
-                    p.vx = (adx / alen) * curSpd;
-                    p.vy = (ady / alen) * curSpd;
-                  }
-                }
+                this._spawnReflectionRipple(p.x, p.y, nx, ny, p.bounces);
                 break;
               }
             }
@@ -459,12 +461,14 @@
           if (thermopiles) {
             for (const arr of thermopiles.arrays) {
               const dist = Math.hypot(p.x - arr.x, p.y - arr.y);
-              if (dist <= 11.5) {
+              if (dist <= 12) {
                 if (p.bounces >= 1) {
                   // VALID INDIRECT REBOUND -> COLLECT ENERGY & CHARGE ARRAY!
+                  const comboBonus = p.bounces >= 3 ? 8 : p.bounces >= 2 ? 4 : 0;
+                  const earnedKJ = p.energyKJ + comboBonus;
                   arrivals.push({
                     targetArray: arr.index,
-                    energyKJ: p.energyKJ + (p.bounces >= 2 ? 4 : 0),
+                    energyKJ: earnedKJ,
                     chargeAmt: p.chargeAmt,
                     cooling: p.cooling,
                     bounces: p.bounces,
@@ -472,9 +476,9 @@
                     y: arr.y,
                   });
 
-                  for (let k = 0; k < 14; k += 1) {
-                    const ang = (k / 14) * Math.PI * 2;
-                    const spd = 18 + Math.random() * 34;
+                  for (let k = 0; k < 16; k += 1) {
+                    const ang = (k / 16) * Math.PI * 2;
+                    const spd = 18 + Math.random() * 38;
                     this.particles.push({
                       kind: k % 2 === 0 ? "cool" : "ember",
                       x: arr.x,
@@ -482,19 +486,19 @@
                       vx: Math.cos(ang) * spd,
                       vy: Math.sin(ang) * spd - 8,
                       life: 0,
-                      maxLife: 0.44 + Math.random() * 0.25,
+                      maxLife: 0.44 + Math.random() * 0.28,
                       size: k % 3 === 0 ? 2 : 1,
                     });
                   }
 
-                  const bonusTxt = p.bounces >= 2 ? `+${p.energyKJ + 4}KJ!` : `+${p.chargeAmt}%`;
+                  const bonusTxt = p.bounces >= 2 ? `${p.bounces}x +${earnedKJ}KJ` : `+${p.chargeAmt}%`;
                   this.popups.push({
                     text: bonusTxt,
                     x: arr.x,
                     y: arr.y - 12,
                     life: 0,
-                    maxLife: 1.05,
-                    color: EMBER_PAL.coolTint,
+                    maxLife: 1.1,
+                    color: p.bounces >= 3 ? EMBER_PAL.coreWhite : EMBER_PAL.coolTint,
                   });
                 } else {
                   // DIRECT UNBOUNCED CONTACT -> STRICTLY REJECTED! ZERO CHARGE, ZERO ENERGY!
@@ -522,9 +526,9 @@
           continue;
         }
 
-        // Record visible energy trail
-        p.trail.push({ x: p.x, y: p.y, rebounded: p.bounces >= 1 });
-        if (p.trail.length > 20) p.trail.shift();
+        // Record visible energy trail with live bounce tier
+        p.trail.push({ x: p.x, y: p.y, bounces: p.bounces });
+        if (p.trail.length > 26) p.trail.shift();
 
         if (Math.random() < 0.72) {
           this.particles.push({
@@ -541,15 +545,29 @@
       }
 
       this._updateParticles(dt);
+      this._updateRipples(dt);
       this._updatePopups(dt);
 
       return { activatedCount, bounceCount, rejectedCount, arrivals };
     }
 
-    _spawnBounceSparks(x, y) {
-      for (let i = 0; i < 10; i += 1) {
-        const ang = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
-        const spd = 20 + Math.random() * 34;
+    _spawnReflectionRipple(x, y, nx, ny, bounces) {
+      // Expanding shockwave ring animation at bumper reflection point
+      this.ripples.push({
+        x,
+        y,
+        r: 2,
+        maxR: 13 + Math.min(bounces, 3) * 3,
+        life: 0,
+        maxLife: 0.34,
+        color: bounces >= 3 ? EMBER_PAL.coreWhite : bounces >= 2 ? EMBER_PAL.coolTint : EMBER_PAL.goldBright,
+      });
+
+      // Directional spark fan sprayed off the bumper normal
+      const baseAngle = Math.atan2(ny, nx);
+      for (let i = 0; i < 12; i += 1) {
+        const ang = baseAngle + (Math.random() - 0.5) * 1.6;
+        const spd = 24 + Math.random() * 44;
         this.particles.push({
           kind: i % 2 === 0 ? "cool" : "trail",
           x,
@@ -557,9 +575,22 @@
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
           life: 0,
-          maxLife: 0.3 + Math.random() * 0.22,
+          maxLife: 0.28 + Math.random() * 0.24,
           size: i % 3 === 0 ? 2 : 1,
         });
+      }
+    }
+
+    _updateRipples(dt) {
+      for (let i = this.ripples.length - 1; i >= 0; i -= 1) {
+        const rp = this.ripples[i];
+        rp.life += dt;
+        if (rp.life >= rp.maxLife) {
+          this.ripples.splice(i, 1);
+          continue;
+        }
+        const t = rp.life / rp.maxLife;
+        rp.r = 2 + (rp.maxR - 2) * (1 - (1 - t) * (1 - t));
       }
     }
 
@@ -625,19 +656,107 @@
       }
     }
 
-    // Draw faint dashed bank-shot trajectories: ember -> bumper wall -> thermopile array
-    renderConduits(ctx) {
+    // Fast live multi-bounce raycast preview using ACTUAL rotated bumper angles!
+    _tracePreview(node, thermopiles, world) {
+      const pts = [{ x: node.x, y: node.y - 10 }];
+      let x = node.x;
+      let y = node.y - 10;
+      const dx = node.bx - x;
+      const dy = node.by - y;
+      const d = Math.max(1, Math.hypot(dx, dy));
+      let vx = dx / d;
+      let vy = dy / d;
+
+      const step = 3;
+      const wallW = world ? world.wallW || 10 : 10;
+      const minX = wallW + 2;
+      const maxX = world ? world.W - wallW - 2 : 468;
+      const minY = 8;
+      const maxY = world ? world.groundY - 2 : 224;
+      let bounces = 0;
+      let lastId = -1;
+
+      for (let i = 0; i < 150 && bounces < 3; i += 1) {
+        x += vx * step;
+        y += vy * step;
+
+        if (x <= minX && vx < 0) {
+          x = minX; vx = Math.abs(vx); bounces += 1; lastId = 100; pts.push({ x, y });
+        } else if (x >= maxX && vx > 0) {
+          x = maxX; vx = -Math.abs(vx); bounces += 1; lastId = 101; pts.push({ x, y });
+        } else if (y <= minY && vy < 0) {
+          y = minY; vy = Math.abs(vy); bounces += 1; lastId = 102; pts.push({ x, y });
+        } else if (y >= maxY) {
+          pts.push({ x, y });
+          break;
+        }
+
+        if (thermopiles) {
+          for (const b of thermopiles.bumpers) {
+            const dist = pointToSegmentDist(x, y, b.x0, b.y0, b.x1, b.y1);
+            if (b.id === lastId) {
+              if (dist > 10) lastId = -1;
+              continue;
+            }
+            if (dist <= 4.5) {
+              let nx = b.nx;
+              let ny = b.ny;
+              let dot = vx * nx + vy * ny;
+              if (dot > 0) { nx = -nx; ny = -ny; dot = -dot; }
+              vx -= 2 * dot * nx;
+              vy -= 2 * dot * ny;
+              x += nx * 2.5;
+              y += ny * 2.5;
+              bounces += 1;
+              lastId = b.id;
+              pts.push({ x, y });
+              break;
+            }
+          }
+
+          if (bounces >= 1) {
+            let hitArr = false;
+            for (const arr of thermopiles.arrays) {
+              if (Math.hypot(x - arr.x, y - arr.y) <= 12) {
+                pts.push({ x: arr.x, y: arr.y, hit: true });
+                hitArr = true;
+                break;
+              }
+            }
+            if (hitArr) break;
+          }
+        }
+      }
+      if (pts.length === 1) pts.push({ x, y });
+      return pts;
+    }
+
+    // Draw live multi-bounce preview rays reflecting off rotated bumper walls
+    renderConduits(ctx, thermopiles, world) {
       ctx.save();
       for (const n of this.nodes) {
-        ctx.strokeStyle = n.ready ? "rgba(255, 164, 62, 0.2)" : "rgba(110, 90, 80, 0.12)";
-        ctx.lineWidth = 1;
+        if (!n.ready && !n.nearPlayer && n.id !== this.hoveredNodeId) continue;
+        const pts = this._tracePreview(n, thermopiles, world);
+        const isFocus = n.nearPlayer || n.id === this.hoveredNodeId || (thermopiles && thermopiles.draggingBumperIndex !== -1);
+        const endsOnArray = Boolean(pts[pts.length - 1] && pts[pts.length - 1].hit);
+
+        ctx.strokeStyle = endsOnArray
+          ? isFocus ? "rgba(143, 209, 200, 0.75)" : "rgba(255, 218, 99, 0.34)"
+          : isFocus ? "rgba(255, 136, 48, 0.55)" : "rgba(255, 140, 48, 0.16)";
+        ctx.lineWidth = isFocus ? 1.5 : 1;
         ctx.setLineDash([2, 4]);
-        ctx.lineDashOffset = -this.time * (n.ready ? 9 : 2);
+        ctx.lineDashOffset = -this.time * (isFocus ? 16 : 8);
         ctx.beginPath();
-        ctx.moveTo(n.x, n.y - 9);
-        ctx.lineTo(n.bx, n.by);
-        ctx.lineTo(n.tx, n.ty);
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i += 1) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
         ctx.stroke();
+
+        // Highlight bounce nodes along the predicted path
+        for (let i = 1; i < pts.length - 1; i += 1) {
+          pxDot(ctx, pts[i].x, pts[i].y, EMBER_PAL.goldBright);
+        }
       }
       ctx.restore();
     }
@@ -672,7 +791,7 @@
           pxDot(ctx, orbX, orbY, EMBER_PAL.goldBright);
 
           if (hovered || n.nearPlayer) {
-            drawTinyText(ctx, "E", x, coreY - 12, EMBER_PAL.coreWhite);
+            drawTinyText(ctx, "F", x, coreY - 12, EMBER_PAL.coreWhite);
           }
         } else {
           pxRect(ctx, x - 2, coreY - 3, 4, 6, EMBER_PAL.emberDark);
@@ -688,34 +807,51 @@
     }
 
     renderPulsesAndEffects(ctx) {
-      // 1. Moving Energy Pulses: raw orange (DIRECT, bounces=0) vs bright polarized gold-cyan (INDIRECT, bounces>=1)
+      // 0. Expanding reflection shockwave ripples at bumper impacts
+      for (const rp of this.ripples) {
+        const t = rp.life / rp.maxLife;
+        ctx.save();
+        ctx.globalAlpha = (1 - t) * 0.85;
+        ctx.strokeStyle = rp.color;
+        ctx.lineWidth = t < 0.4 ? 2 : 1;
+        ctx.beginPath();
+        ctx.arc(Math.round(rp.x), Math.round(rp.y), Math.max(1, Math.round(rp.r)), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 1. Moving Energy Pulses: escalated trail color per rebound count!
       for (const p of this.pulses) {
         const len = p.trail.length;
         for (let i = 0; i < len; i += 1) {
           const tr = p.trail[i];
           const f = (i + 1) / len;
-          const col = tr.rebounded
-            ? f > 0.78
-              ? EMBER_PAL.coreWhite
-              : f > 0.45
-              ? EMBER_PAL.coolTint
-              : EMBER_PAL.goldBright
-            : f > 0.75
-            ? EMBER_PAL.goldBright
-            : f > 0.4
-            ? EMBER_PAL.orangeCore
-            : EMBER_PAL.orangeDeep;
+          let col;
+          if (tr.bounces >= 3) {
+            col = f > 0.65 ? EMBER_PAL.coreWhite : f > 0.35 ? EMBER_PAL.coolTint : EMBER_PAL.goldBright;
+          } else if (tr.bounces === 2) {
+            col = f > 0.72 ? EMBER_PAL.coreWhite : f > 0.4 ? EMBER_PAL.coolTint : EMBER_PAL.orangeBright;
+          } else if (tr.bounces === 1) {
+            col = f > 0.72 ? EMBER_PAL.coreWhite : f > 0.4 ? EMBER_PAL.goldBright : EMBER_PAL.orangeCore;
+          } else {
+            col = f > 0.72 ? EMBER_PAL.goldBright : f > 0.4 ? EMBER_PAL.orangeCore : EMBER_PAL.orangeDeep;
+          }
           ctx.save();
-          ctx.globalAlpha = f * 0.92;
-          const sz = f > 0.65 ? 3 : f > 0.3 ? 2 : 1;
+          ctx.globalAlpha = f * 0.94;
+          const sz = f > 0.68 ? 3 : f > 0.3 ? 2 : 1;
           pxRect(ctx, tr.x - sz * 0.5, tr.y - sz * 0.5, sz, sz, col);
           ctx.restore();
         }
 
-        const isRebounded = p.bounces >= 1;
-        pxGlow(ctx, p.x, p.y, 13, isRebounded ? EMBER_PAL.coolTint : EMBER_PAL.orangeCore, 0.55);
-        pxGlow(ctx, p.x, p.y, 6, EMBER_PAL.coreWhite, 0.72);
-        pxRect(ctx, p.x - 2, p.y - 2, 4, 4, isRebounded ? EMBER_PAL.coolTint : EMBER_PAL.orangeBright);
+        const headCol =
+          p.bounces >= 2
+            ? EMBER_PAL.coolTint
+            : p.bounces === 1
+            ? EMBER_PAL.goldBright
+            : EMBER_PAL.orangeBright;
+        pxGlow(ctx, p.x, p.y, 13 + Math.min(p.bounces, 3) * 2, headCol, 0.56);
+        pxGlow(ctx, p.x, p.y, 6, EMBER_PAL.coreWhite, 0.74);
+        pxRect(ctx, p.x - 2, p.y - 2, 4, 4, headCol);
         pxRect(ctx, p.x - 1, p.y - 1, 2, 2, EMBER_PAL.coreWhite);
       }
 

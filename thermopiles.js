@@ -112,6 +112,15 @@
       this.selectedIndex = 0;
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
+
+      // Rotatable angled bumper selection & drag state
+      this.selectedBumperIndex = 0;
+      this.hoveredBumperIndex = -1;
+      this.draggingBumperIndex = -1;
+      this.minBumperAngleDeg = -70;
+      this.maxBumperAngleDeg = 70;
+      this.bumperAngles = [-8, 8, -28, 36]; // preserved across resizes
+
       this.time = 0;
       this.minAngleDeg = -55;
       this.maxAngleDeg = 55;
@@ -132,12 +141,15 @@
         rejectFlash: 0,
         pulsePhase: idx * 1.1,
       }));
+      this.bumperAngles = [-8, 8, -28, 36];
       this.bumpers = [];
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
+      this.hoveredBumperIndex = -1;
+      this.draggingBumperIndex = -1;
     }
 
-    // Build reflective bumper walls & anchor thermopile arrays directly above each silo chute
+    // Build rotatable reflective bumper walls & anchor thermopile arrays directly above each silo chute
     syncLayout(world, silos) {
       for (let i = 0; i < this.arrays.length; i += 1) {
         const s = silos[i];
@@ -156,64 +168,138 @@
       // Keep previous bumper flash values by index
       const prevFlashes = this.bumpers.map((b) => b.flash || 0);
 
-      // Strategic reflective brass-and-iron Bumper Walls above & flanking the silos
+      // Pivot-centered rotatable angled brass-and-iron Bumper Walls
+      const nwLen = Math.max(30, Math.floor(midSpan * 0.24));
+      const neLen = Math.max(30, Math.floor(midSpan * 0.24));
       const defs = [
-        // Overhead horizontal canopy deflectors (ideal bank-shot ceiling bumpers!)
         {
           id: 0,
           label: "North-West Bumper",
-          x0: Math.max(wallW + 8, leftBumperX - 18),
-          y0: topY + 20,
-          x1: Math.floor(leftBumperX + midSpan * 0.44),
-          y1: topY + 14,
+          cx: Math.floor(leftBumperX + midSpan * 0.22),
+          cy: topY + 18,
+          halfLen: nwLen,
         },
         {
           id: 1,
           label: "North-East Bumper",
-          x0: Math.floor(leftBumperX + midSpan * 0.52),
-          y0: topY + 14,
-          x1: rightBumperX,
-          y1: topY + 22,
+          cx: Math.floor(leftBumperX + midSpan * 0.74),
+          cy: topY + 18,
+          halfLen: neLen,
         },
-        // Angled left headhouse deflector plate
         {
           id: 2,
           label: "West Chute Bumper",
-          x0: Math.max(wallW + 4, world.towerX - 8),
-          y0: world.towerY + 38,
-          x1: Math.max(wallW + 20, world.towerX + 18),
-          y1: world.towerY + 18,
+          cx: Math.max(wallW + 20, world.towerX + 10),
+          cy: world.towerY + 26,
+          halfLen: 22,
         },
-        // Angled right grain-stack deflector plate
         {
           id: 3,
           label: "East Stack Bumper",
-          x0: Math.min(world.W - wallW - 34, world.stackCenterX - 30),
-          y0: world.groundY - world.stackH - 48,
-          x1: Math.min(world.W - wallW - 6, world.stackCenterX + 8),
-          y1: world.groundY - world.stackH - 72,
+          cx: Math.min(world.W - wallW - 22, world.stackCenterX - 12),
+          cy: world.groundY - world.stackH - 58,
+          halfLen: 24,
         },
       ];
 
       this.bumpers = defs.map((d, i) => {
-        const dx = d.x1 - d.x0;
-        const dy = d.y1 - d.y0;
-        const len = Math.max(1, Math.hypot(dx, dy));
-        // Normal pointing generally downward/inward toward the silo array
-        let nx = -dy / len;
-        let ny = dx / len;
-        if (ny < 0) {
-          nx = -nx;
-          ny = -ny;
-        }
+        const angleDeg = clamp(
+          this.bumperAngles[i] !== undefined ? this.bumperAngles[i] : 0,
+          this.minBumperAngleDeg,
+          this.maxBumperAngleDeg
+        );
+        const rad = (angleDeg * Math.PI) / 180;
+        const tx = Math.cos(rad);
+        const ty = Math.sin(rad);
+        const x0 = d.cx - tx * d.halfLen;
+        const y0 = d.cy - ty * d.halfLen;
+        const x1 = d.cx + tx * d.halfLen;
+        const y1 = d.cy + ty * d.halfLen;
+        // Outward perpendicular normal (flipped dynamically at impact for both sides!)
+        const nx = -ty;
+        const ny = tx;
         return {
           ...d,
-          len,
+          angleDeg,
+          x0,
+          y0,
+          x1,
+          y1,
+          len: d.halfLen * 2,
           nx,
           ny,
           flash: prevFlashes[i] || 0,
         };
       });
+    }
+
+    _recomputeBumperGeometry(b) {
+      const rad = (b.angleDeg * Math.PI) / 180;
+      const tx = Math.cos(rad);
+      const ty = Math.sin(rad);
+      b.x0 = b.cx - tx * b.halfLen;
+      b.y0 = b.cy - ty * b.halfLen;
+      b.x1 = b.cx + tx * b.halfLen;
+      b.y1 = b.cy + ty * b.halfLen;
+      b.nx = -ty;
+      b.ny = tx;
+    }
+
+    selectNextBumper(dir = 1) {
+      if (this.bumpers.length === 0) return;
+      this.selectedBumperIndex = (this.selectedBumperIndex + dir + this.bumpers.length) % this.bumpers.length;
+    }
+
+    selectBumperByIndex(idx) {
+      if (idx >= 0 && idx < this.bumpers.length) {
+        this.selectedBumperIndex = idx;
+      }
+    }
+
+    adjustBumperAngle(idx, deltaDeg) {
+      const b = this.bumpers[idx];
+      if (!b) return;
+      const next = clamp(Math.round((this.bumperAngles[idx] ?? b.angleDeg) + deltaDeg), this.minBumperAngleDeg, this.maxBumperAngleDeg);
+      this.bumperAngles[idx] = next;
+      b.angleDeg = next;
+      this._recomputeBumperGeometry(b);
+    }
+
+    // Rotate bumper smoothly so its bar tracks the mouse drag pointer around its pivot
+    dragRotateBumperToPoint(idx, bx, by) {
+      const b = this.bumpers[idx];
+      if (!b) return;
+      const dx = bx - b.cx;
+      const dy = by - b.cy;
+      if (Math.hypot(dx, dy) < 4) return;
+      let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      // Fold left-hemisphere angles smoothly into [-90, +90] so dragging either end works intuitively!
+      if (deg > 90) deg -= 180;
+      if (deg < -90) deg += 180;
+      const clamped = clamp(Math.round(deg), this.minBumperAngleDeg, this.maxBumperAngleDeg);
+      this.bumperAngles[idx] = clamped;
+      b.angleDeg = clamped;
+      this._recomputeBumperGeometry(b);
+    }
+
+    hitTestBumper(bx, by) {
+      let bestIdx = -1;
+      let bestDist = 11; // generous grab padding for easy mouse dragging
+      for (let i = 0; i < this.bumpers.length; i += 1) {
+        const b = this.bumpers[i];
+        const dx = b.x1 - b.x0;
+        const dy = b.y1 - b.y0;
+        const lenSq = Math.max(0.0001, dx * dx + dy * dy);
+        const t = clamp(((bx - b.x0) * dx + (by - b.y0) * dy) / lenSq, 0, 1);
+        const px = b.x0 + t * dx;
+        const py = b.y0 + t * dy;
+        const d = Math.hypot(bx - px, by - py);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      return bestIdx;
     }
 
     selectNext(dir = 1) {
@@ -343,9 +429,23 @@
       return best;
     }
 
-    renderBumpers(ctx) {
+    renderBumpers(ctx, interactive = false) {
       for (const b of this.bumpers) {
+        const isSelected = interactive && b.id === this.selectedBumperIndex;
+        const isHovered = interactive && b.id === this.hoveredBumperIndex;
         ctx.save();
+
+        // Subtle selection aura along selected/hovered rotatable bumper wall
+        if (isSelected || isHovered) {
+          ctx.strokeStyle = isSelected ? "rgba(255, 218, 99, 0.34)" : "rgba(255, 180, 70, 0.22)";
+          ctx.lineWidth = 10;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(b.x0, b.y0);
+          ctx.lineTo(b.x1, b.y1);
+          ctx.stroke();
+        }
+
         // Thick steel backing shadow
         ctx.strokeStyle = TP_PAL.iron0;
         ctx.lineWidth = 7;
@@ -356,7 +456,7 @@
         ctx.stroke();
 
         // Dark-grey cast iron plate body
-        ctx.strokeStyle = b.flash > 0 ? TP_PAL.goldCore : TP_PAL.iron3;
+        ctx.strokeStyle = b.flash > 0 ? TP_PAL.goldCore : isSelected ? TP_PAL.iron4 : TP_PAL.iron3;
         ctx.lineWidth = 5;
         ctx.beginPath();
         ctx.moveTo(b.x0, b.y0);
@@ -364,7 +464,7 @@
         ctx.stroke();
 
         // Gleaming brass-gold reflective underside bumper strip!
-        ctx.strokeStyle = b.flash > 0 ? TP_PAL.fullGlow : TP_PAL.goldBright;
+        ctx.strokeStyle = b.flash > 0 ? TP_PAL.fullGlow : isSelected ? TP_PAL.goldCore : TP_PAL.goldBright;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(b.x0 + b.nx * 2, b.y0 + b.ny * 2);
@@ -373,12 +473,27 @@
 
         // Soft warm reflection glow when hit by an energy pulse
         if (b.flash > 0) {
-          pxGlow(ctx, (b.x0 + b.x1) * 0.5, (b.y0 + b.y1) * 0.5, 22, TP_PAL.goldBright, b.flash * 0.45);
+          pxGlow(ctx, b.cx, b.cy, 22, TP_PAL.goldBright, b.flash * 0.5);
         }
 
-        // Riveted bracket end-caps
-        pxRect(ctx, b.x0 - 2, b.y0 - 2, 4, 4, TP_PAL.brassMid);
-        pxRect(ctx, b.x1 - 2, b.y1 - 2, 4, 4, TP_PAL.brassMid);
+        // Grab handles on endpoints for intuitive mouse dragging
+        const handleCol = isSelected || isHovered ? TP_PAL.goldBright : TP_PAL.brassMid;
+        pxRect(ctx, b.x0 - 2.5, b.y0 - 2.5, 5, 5, TP_PAL.iron0);
+        pxRect(ctx, b.x0 - 1.5, b.y0 - 1.5, 3, 3, handleCol);
+        pxRect(ctx, b.x1 - 2.5, b.y1 - 2.5, 5, 5, TP_PAL.iron0);
+        pxRect(ctx, b.x1 - 1.5, b.y1 - 1.5, 3, 3, handleCol);
+
+        // Central rotation pivot knob
+        pxRect(ctx, b.cx - 3, b.cy - 3, 6, 6, TP_PAL.iron0);
+        pxRect(ctx, b.cx - 2, b.cy - 2, 4, 4, isSelected ? TP_PAL.orangeBright : TP_PAL.brassMid);
+        pxRect(ctx, b.cx - 1, b.cy - 1, 2, 2, isSelected ? TP_PAL.goldCore : TP_PAL.iron1);
+
+        // Crisp live angle readout above selected/hovered bumper
+        if (isSelected || isHovered) {
+          const sign = b.angleDeg > 0 ? "+" : "";
+          pxRect(ctx, b.cx - 11, b.cy - 13, 22, 7, "rgba(16, 15, 18, 0.85)");
+          drawText(ctx, `${sign}${Math.round(b.angleDeg)}°`, b.cx, b.cy - 12, TP_PAL.goldCore);
+        }
         ctx.restore();
       }
     }

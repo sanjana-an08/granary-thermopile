@@ -406,6 +406,20 @@
       return this.thermopiles.hitTest(bx, by);
     }
 
+    hitTestBumper(canvasPoint) {
+      if (!this.thermopiles) return -1;
+      const bx = (canvasPoint.x - this.offsetX) / this.scale;
+      const by = (canvasPoint.y - this.offsetY) / this.scale;
+      return this.thermopiles.hitTestBumper(bx, by);
+    }
+
+    dragRotateBumper(idx, canvasPoint) {
+      if (!this.thermopiles) return;
+      const bx = (canvasPoint.x - this.offsetX) / this.scale;
+      const by = (canvasPoint.y - this.offsetY) / this.scale;
+      this.thermopiles.dragRotateBumperToPoint(idx, bx, by);
+    }
+
     aimThermopile(idx, canvasPoint) {
       if (!this.thermopiles) return;
       const bx = (canvasPoint.x - this.offsetX) / this.scale;
@@ -930,10 +944,20 @@
         didJump = Boolean(res && res.didJump);
       }
 
-      // Adjust selected thermopile array angle smoothly with Q / R keys
+      // Smoothly rotate selected bumper wall with Q / E and tilt arrays with [ / ]
       if (this.thermopiles && playerInput) {
-        if (playerInput.tiltLeft) this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, -75 * dt);
-        if (playerInput.tiltRight) this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, 75 * dt);
+        if (playerInput.bumperLeft) {
+          this.thermopiles.adjustBumperAngle(this.thermopiles.selectedBumperIndex, -68 * dt);
+        }
+        if (playerInput.bumperRight) {
+          this.thermopiles.adjustBumperAngle(this.thermopiles.selectedBumperIndex, 68 * dt);
+        }
+        if (playerInput.tiltLeft) {
+          this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, -75 * dt);
+        }
+        if (playerInput.tiltRight) {
+          this.thermopiles.adjustAngle(this.thermopiles.selectedIndex, 75 * dt);
+        }
         this.thermopiles.update(dt, this.world, this.silos);
       }
 
@@ -1127,14 +1151,14 @@
       // 7. Overhead pipes, manifolds, valves & sight-glasses
       this._drawPipeNetwork(ctx);
 
-      // 7.5. Faint glowing bank-shot conduit trajectories (ember -> bumper -> array)
+      // 7.5. Live multi-bounce raycast previews (ember -> rotatable bumper -> array)
       if (this.embers) {
-        this.embers.renderConduits(ctx);
+        this.embers.renderConduits(ctx, this.thermopiles, this.world);
       }
 
-      // 7.8. Reflective angled & horizontal brass-iron Bumper Walls
+      // 7.8. Rotatable angled & horizontal brass-iron Bumper Walls
       if (this.thermopiles) {
-        this.thermopiles.renderBumpers(ctx);
+        this.thermopiles.renderBumpers(ctx, interactive);
       }
 
       // 8. Hero cylindrical grain silos (with live thermopile gauges!)
