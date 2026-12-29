@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Granary Thermopile — responsive HTML5 Canvas starter with game loop and reusable state machine." />
+  <title>Granary Thermopile</title>
+  <link rel="icon" type="image/svg+xml" href="assets/thermopile-mark.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app-shell" id="app-shell">
+    <div class="canvas-frame" id="canvas-frame">
+      <canvas
+        id="game-canvas"
+        aria-label="Granary Thermopile interactive canvas"
+        tabindex="0"
+      ></canvas>
+
+      <!-- Minimal top bar for live state indicators & quick controls -->
+      <header class="hud-bar" id="hud-bar" aria-live="polite">
+        <div class="hud-brand">
+          <img src="assets/thermopile-mark.svg" alt="" class="hud-icon" width="22" height="22" />
+          <span class="hud-title">Granary Thermopile</span>
+          <span class="state-pill" id="state-pill">BOOT</span>
+        </div>
+
+        <div class="hud-actions">
+          <span class="hud-stat" id="hud-telemetry" hidden>000 W · 0% Load</span>
+          <button type="button" class="icon-btn" id="btn-debug" title="Toggle diagnostics (D)" aria-pressed="false">
+            Diag
+          </button>
+          <button type="button" class="icon-btn" id="btn-pause" title="Pause / Resume (P or Esc)" hidden>
+            Pause
+          </button>
+        </div>
+      </header>
+
+      <!-- Dynamic state overlay mounted cleanly above canvas -->
+      <section class="overlay" id="overlay-boot" data-state-ui="BOOT">
+        <div class="panel panel-compact">
+          <p class="eyebrow">Initializing</p>
+          <h1 class="panel-title">Granary Thermopile</h1>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress-bar">
+            <div class="progress-fill" id="boot-progress-fill"></div>
+          </div>
+          <p class="panel-sub" id="boot-status">Loading assets…</p>
+        </div>
+      </section>
+
+      <section class="overlay" id="overlay-menu" data-state-ui="MENU" hidden>
+        <div class="panel">
+          <p class="eyebrow">Thermoelectric Silo Console</p>
+          <h1 class="panel-title">Granary Thermopile</h1>
+          <p class="panel-sub">
+            Harvest thermal gradients across warm grain bins. Click or drag to vent heat nodes and balance turbine output.
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-start">Start Session</button>
+          </div>
+          <p class="hint-line">
+            <kbd>Enter</kbd> Start &nbsp;·&nbsp; <kbd>P</kbd> Pause &nbsp;·&nbsp; <kbd>D</kbd> Diagnostics
+          </p>
+        </div>
+      </section>
+
+      <section class="overlay" id="overlay-paused" data-state-ui="PAUSED" hidden>
+        <div class="panel panel-compact">
+          <p class="eyebrow">Simulation Held</p>
+          <h2 class="panel-title">Paused</h2>
+          <p class="panel-sub">Thermal flux and loop time are frozen. Canvas remains responsive.</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-resume">Resume</button>
+            <button type="button" class="btn btn-ghost" id="btn-pause-menu">Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="overlay" id="overlay-gameover" data-state-ui="GAME_OVER" hidden>
+        <div class="panel panel-compact">
+          <p class="eyebrow">Cycle Complete</p>
+          <h2 class="panel-title" id="gameover-heading">Thermal Shutdown</h2>
+          <p class="panel-sub" id="gameover-summary">Silo temperature exceeded safe operating margin.</p>
+          <dl class="summary-grid">
+            <div>
+              <dt>Energy Harvested</dt>
+              <dd id="summary-energy">0 kJ</dd>
+            </div>
+            <div>
+              <dt>Elapsed Time</dt>
+              <dd id="summary-time">0.0 s</dd>
+            </div>
+          </dl>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-retry">Restart</button>
+            <button type="button" class="btn btn-ghost" id="btn-over-menu">Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Subtle bottom tip shown only during active play -->
+      <footer class="play-hint" id="play-hint" hidden>
+        Click a grain chamber to vent excess heat · <kbd>G</kbd> End Cycle · <kbd>P</kbd> Pause · <kbd>D</kbd> Diagnostics
+      </footer>
+    </div>
+  </main>
+
+  <script src="game.js" defer></script>
+</body>
+</html>
