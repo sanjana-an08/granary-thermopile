@@ -1252,7 +1252,7 @@
         this.activeLevelId = levelId;
         this.saveStore.data.selectedLevel = levelId;
         this.saveStore.save();
-        this.stateManager.transition(STATES.PLAYING, { reset: true });
+        this.stateManager.transition(STATES.PLAYING, { reset: true, force: true });
       };
       if (withCurtain) {
         this.transitionWithCurtain(launch);
@@ -1278,11 +1278,15 @@
           this.fps = this.fps === 0 ? instantFps : lerp(this.fps, instantFps, 0.12);
         }
 
-        this.stateManager.update(dt);
-        this.stateManager.render(this.surface.ctx, this.surface.width, this.surface.height);
+        try {
+          this.stateManager.update(dt);
+          this.stateManager.render(this.surface.ctx, this.surface.width, this.surface.height);
 
-        if (this.debugEnabled) {
-          this._renderDiagnostics(this.surface.ctx);
+          if (this.debugEnabled) {
+            this._renderDiagnostics(this.surface.ctx);
+          }
+        } catch (err) {
+          console.error("[GranaryThermopile] Frame error:", err);
         }
 
         this.rafId = window.requestAnimationFrame(tick);

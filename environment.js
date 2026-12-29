@@ -302,16 +302,20 @@
 
       // Dedicated offscreen pixel buffer (aspect-matched, ~270px logical height)
       this.buffer = document.createElement("canvas");
-      this.bctx = this.buffer.getContext("2d");
-      this.bctx.imageSmoothingEnabled = false;
       this.bufW = 480;
       this.bufH = 270;
+      this.buffer.width = this.bufW;
+      this.buffer.height = this.bufH;
+      this.bctx = this.buffer.getContext("2d");
+      this.bctx.imageSmoothingEnabled = false;
       this.scale = 1;
       this.offsetX = 0;
       this.offsetY = 0;
 
       // Cached static sky + far silhouettes buffer (regenerated only on resize)
       this.skyCache = document.createElement("canvas");
+      this.skyCache.width = this.bufW;
+      this.skyCache.height = this.bufH;
       this.skyDirty = true;
 
       // Configurable runtime options (driven by level & Settings)
@@ -600,7 +604,14 @@
       }
       nextH = clamp(nextH, 230, 440);
 
-      if (nextW !== this.bufW || nextH !== this.bufH) {
+      if (
+        nextW !== this.bufW ||
+        nextH !== this.bufH ||
+        this.buffer.width !== nextW ||
+        this.buffer.height !== nextH ||
+        this.skyCache.width !== nextW ||
+        this.skyCache.height !== nextH
+      ) {
         this.bufW = nextW;
         this.bufH = nextH;
         this.buffer.width = nextW;
@@ -2045,8 +2056,11 @@
       pxRect(ctx, x1 - 3, y1 + 7, 8, 1, PAL.orange4);
 
       // Secondary chute running from headhouse down toward lower right feed hopper
-      pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 70, w.silos[0].rect.x + 2, w.silos[0].rect.y + 42, PAL.iron4, 4);
-      pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 69, w.silos[0].rect.x + 2, w.silos[0].rect.y + 41, PAL.gold3, 1);
+      const firstSilo = this.silos[0];
+      if (firstSilo) {
+        pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 70, firstSilo.rect.x + 2, firstSilo.rect.y + 42, PAL.iron4, 4);
+        pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 69, firstSilo.rect.x + 2, firstSilo.rect.y + 41, PAL.gold3, 1);
+      }
 
       // Animated cascading golden grain stream falling onto stack peak (suppressed in tutorial!)
       if (!this.disableMovingMachinery) {
@@ -2136,7 +2150,8 @@
 
       // Upper catwalk bridge spanning across the tops of all silos
       const upStart = w.towerX + w.towerW - 2;
-      const upEnd = w.silos[w.silos.length - 1].rect.x + w.silos[w.silos.length - 1].rect.w + 8;
+      const lastSilo = this.silos[this.silos.length - 1];
+      const upEnd = lastSilo ? lastSilo.rect.x + lastSilo.rect.w + 8 : w.clusterX + w.clusterW + 8;
       this._drawCatwalkDeck(ctx, upStart, w.upperDeckY, upEnd - upStart, true);
 
       // Silo mid-gallery platform (connects smoothly to sloped chute & upper catwalk)
