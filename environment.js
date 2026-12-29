@@ -1147,6 +1147,8 @@
       this._updateAtmosphere(dt);
 
       let didJump = false;
+      let didLand = false;
+      let didStep = false;
       if (this.explorer && playerInput) {
         const visMinX = Math.max(this.playBounds.minX, Math.ceil(-this.offsetX / this.scale));
         const visMaxX = Math.min(this.playBounds.maxX, Math.floor((viewW - this.offsetX) / this.scale));
@@ -1158,6 +1160,8 @@
         };
         const res = this.explorer.update(dt, playerInput, bounds, this.colliders);
         didJump = Boolean(res && res.didJump);
+        didLand = Boolean(res && res.didLand);
+        didStep = Boolean(res && res.didStep);
       }
 
       // Smoothly rotate selected bumper wall with Q / E and tilt arrays with [ / ]
@@ -1220,8 +1224,10 @@
       }
 
       let hazardHit = false;
+      let hopperClank = false;
       if (this.hoppers) {
         const hopRes = this.hoppers.update(dt, this.world, this.explorer);
+        hopperClank = Boolean(hopRes.didClank);
         if (hopRes.playerHit && this.explorer && this.explorer.invulnTimer <= 0) {
           hazardHit = true;
           this.shakeTimer = 0.28;
@@ -1243,15 +1249,21 @@
       return {
         overheated,
         didJump,
+        didLand,
+        didStep,
         activatedEmbers,
         pulseArrivals,
         bounceCount,
+        maxPulseBounces: this.embers
+          ? this.embers.pulses.reduce((m, p) => Math.max(m, p.bounces), 1)
+          : 1,
         rejectedCount,
         becameFullCount,
         justUnlockedDoor,
         sealReleased,
         enteredExit,
         hazardHit,
+        hopperClank,
       };
     }
 

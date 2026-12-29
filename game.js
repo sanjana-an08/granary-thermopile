@@ -242,6 +242,7 @@
     bestEnergy: {},
     bestScore: {},
     settings: {
+      music: true,
       sfx: true,
       parallax: true,
       atmosphere: true,
@@ -268,6 +269,7 @@
           bestEnergy: parsed.bestEnergy && typeof parsed.bestEnergy === "object" ? { ...parsed.bestEnergy } : {},
           bestScore: parsed.bestScore && typeof parsed.bestScore === "object" ? { ...parsed.bestScore } : {},
           settings: {
+            music: parsed.settings?.music !== false,
             sfx: parsed.settings?.sfx !== false,
             parallax: parsed.settings?.parallax !== false,
             atmosphere: parsed.settings?.atmosphere !== false,
@@ -342,112 +344,7 @@
   }
 
   // ------------------------------------------------------------------------
-  // Minimal Web Audio Synthesizer (Zero External Files Needed)
-  // ------------------------------------------------------------------------
-  class SoundFX {
-    constructor(isEnabledFn) {
-      this.isEnabled = isEnabledFn;
-      this.ctx = null;
-    }
-
-    _ensureCtx() {
-      if (!this.isEnabled()) return null;
-      if (!this.ctx) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return null;
-        this.ctx = new AudioCtx();
-      }
-      if (this.ctx.state === "suspended") {
-        this.ctx.resume().catch(() => {});
-      }
-      return this.ctx;
-    }
-
-    play(kind) {
-      const ctx = this._ensureCtx();
-      if (!ctx) return;
-      const now = ctx.currentTime;
-
-      if (kind === "click") {
-        this._tone(ctx, 420, 290, 0.06, "triangle", 0.06, now);
-      } else if (kind === "confirm") {
-        this._tone(ctx, 392, 587, 0.09, "triangle", 0.08, now);
-        this._tone(ctx, 587, 784, 0.12, "sine", 0.06, now + 0.05);
-      } else if (kind === "locked") {
-        this._tone(ctx, 185, 130, 0.11, "sawtooth", 0.055, now);
-      } else if (kind === "vent") {
-        this._noiseBurst(ctx, 0.18, 0.075, now);
-      } else if (kind === "jump") {
-        this._tone(ctx, 210, 410, 0.09, "triangle", 0.055, now);
-      } else if (kind === "pulse") {
-        this._tone(ctx, 330, 660, 0.14, "sine", 0.075, now);
-        this._tone(ctx, 520, 880, 0.09, "triangle", 0.045, now + 0.03);
-      } else if (kind === "arrive") {
-        this._tone(ctx, 587, 880, 0.11, "triangle", 0.06, now);
-      } else if (kind === "bounce") {
-        this._tone(ctx, 740, 980, 0.06, "sine", 0.055, now);
-      } else if (kind === "reject") {
-        this._tone(ctx, 175, 115, 0.16, "sawtooth", 0.06, now);
-      } else if (kind === "arrayFull") {
-        this._tone(ctx, 523.25, 523.25, 0.1, "triangle", 0.07, now);
-        this._tone(ctx, 659.25, 659.25, 0.12, "triangle", 0.07, now + 0.06);
-        this._tone(ctx, 1046.5, 1046.5, 0.22, "sine", 0.08, now + 0.12);
-      } else if (kind === "doorOpen") {
-        this._noiseBurst(ctx, 0.28, 0.06, now);
-        this._tone(ctx, 293.66, 440, 0.16, "triangle", 0.08, now + 0.05);
-        this._tone(ctx, 440, 587.33, 0.18, "triangle", 0.08, now + 0.18);
-        this._tone(ctx, 587.33, 880, 0.34, "sine", 0.09, now + 0.32);
-      } else if (kind === "sealPop") {
-        this._noiseBurst(ctx, 0.1, 0.05, now);
-        this._tone(ctx, 392, 659.25, 0.14, "triangle", 0.075, now + 0.03);
-      } else if (kind === "unlock") {
-        this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
-        this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
-        this._tone(ctx, 659.25, 659.25, 0.24, "sine", 0.09, now + 0.18);
-      } else if (kind === "fail") {
-        this._tone(ctx, 240, 110, 0.28, "sawtooth", 0.06, now);
-      } else if (kind === "hazardHit") {
-        this._noiseBurst(ctx, 0.16, 0.09, now);
-        this._tone(ctx, 160, 72, 0.2, "sawtooth", 0.08, now);
-      }
-    }
-
-    _tone(ctx, f0, f1, dur, type, vol, start) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(f0, start);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), start + dur);
-      gain.gain.setValueAtTime(vol, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur + 0.01);
-    }
-
-    _noiseBurst(ctx, dur, vol, start) {
-      const bufferSize = Math.floor(ctx.sampleRate * dur);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i += 1) {
-        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      const filter = ctx.createBiquadFilter();
-      filter.type = "bandpass";
-      filter.frequency.setValueAtTime(1600, start);
-      filter.Q.setValueAtTime(0.9, start);
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(vol, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-      src.connect(filter).connect(gain).connect(ctx.destination);
-      src.start(start);
-    }
-  }
-
-  // ------------------------------------------------------------------------
-  // Asset Loader
+  // Asset Loader (Audio engine lives in audio.js -> window.GranaryAudio)
   // ------------------------------------------------------------------------
   class AssetLoader {
     constructor() {
@@ -879,15 +776,24 @@
       if (result.didJump) {
         this.game.sfx.play("jump");
       }
+      if (result.didLand) {
+        this.game.sfx.play("land");
+      }
+      if (result.didStep) {
+        this.game.sfx.play("step");
+      }
       if (result.activatedEmbers > 0) {
         this.game.sfx.play("pulse");
       }
       if (result.bounceCount > 0) {
-        this.game.sfx.play("bounce");
+        this.game.sfx.play("bounce", { bounces: result.maxPulseBounces || 1 });
         this.game.score += result.bounceCount * 25;
       }
       if (result.rejectedCount > 0) {
         this.game.sfx.play("reject");
+      }
+      if (result.hopperClank) {
+        this.game.sfx.play("hopperClank");
       }
       if (result.pulseArrivals > 0) {
         this.game.linesCompleted += result.pulseArrivals;
@@ -1224,7 +1130,10 @@
       this.container = container;
       this.assets = new AssetLoader();
       this.saveStore = new SaveStore(CONFIG.saveKey);
-      this.sfx = new SoundFX(() => this.saveStore.data.settings.sfx);
+      this.sfx =
+        typeof window.GranaryAudio === "function"
+          ? new window.GranaryAudio(() => this.saveStore.data.settings)
+          : { play: () => {}, unlock: () => {}, setMood: () => {}, syncMusicState: () => {} };
 
       this.scene = new window.GrainElevatorEnvironment({
         siloCount: CONFIG.siloCount,
@@ -1638,12 +1547,15 @@
 
     _syncSettingsUI() {
       const s = this.saveStore.data.settings;
+      const musEl = document.getElementById("setting-music");
       const sfxEl = document.getElementById("setting-sfx");
       const parEl = document.getElementById("setting-parallax");
       const atmEl = document.getElementById("setting-atmosphere");
+      if (musEl) musEl.checked = s.music;
       if (sfxEl) sfxEl.checked = s.sfx;
       if (parEl) parEl.checked = s.parallax;
       if (atmEl) atmEl.checked = s.atmosphere;
+      this.sfx.syncMusicState?.();
       this.scene.enableAtmosphere = s.atmosphere;
       if (!s.parallax) this.scene.setPointerParallax(0);
     }
@@ -1835,9 +1747,19 @@
           this.sfx.play("click");
         });
       };
+      bindToggle("setting-music", "music");
       bindToggle("setting-sfx", "sfx");
       bindToggle("setting-parallax", "parallax");
       bindToggle("setting-atmosphere", "atmosphere");
+
+      // Unlock Web Audio music & SFX seamlessly on first user interaction
+      const unlockOnce = () => {
+        this.sfx.unlock?.();
+        window.removeEventListener("pointerdown", unlockOnce);
+        window.removeEventListener("keydown", unlockOnce);
+      };
+      window.addEventListener("pointerdown", unlockOnce, { once: true });
+      window.addEventListener("keydown", unlockOnce, { once: true });
 
       // Double-click inline Reset Progress confirmation
       const resetBtn = document.getElementById("btn-reset-progress");
@@ -1920,6 +1842,96 @@
       if (arraysHud && stateName !== STATES.PLAYING) {
         arraysHud.hidden = true;
       }
+
+      // Sync adaptive background music mood & ducking to current state & level
+      if (stateName === STATES.PLAYING) {
+        const mood = `level${clamp(this.activeLevelId, 1, 3)}`;
+        this.sfx.setMood?.(mood, false);
+      } else if (stateName === STATES.PAUSED || stateName === STATES.GAME_OVER) {
+        const mood = `level${clamp(this.activeLevelId, 1, 3)}`;
+        this.sfx.setMood?.(mood, true);
+      } else {
+        this.sfx.setMood?.("menu", true);
+      }
+    }
+
+    // Executable in-browser self-test suite (call GranaryThermopile.runSelfTest() in DevTools)
+    runSelfTest() {
+      const checks = [];
+      const assert = (name, ok, detail = "") => checks.push({ name, status: ok ? "PASS" : "FAIL", detail });
+
+      // 1. Registered game states
+      const reqStates = Object.values(STATES);
+      assert(
+        "All game states registered",
+        reqStates.every((s) => this.stateManager.states.has(s)),
+        reqStates.join(", ")
+      );
+
+      // 2. Levels 1, 2 & 3 configured
+      assert("3 sequential levels defined", LEVELS.length === 3, LEVELS.map((l) => l.name).join(" -> "));
+      assert(
+        "Level 1 tutorial has 1 ember, 1 bumper, 1 thermopile, 0 hoppers",
+        LEVELS[0].embers.nodes.length === 1 &&
+          LEVELS[0].thermopiles.activeBumperCount === 1 &&
+          LEVELS[0].thermopiles.activeArrayIndices.length === 1 &&
+          LEVELS[0].hoppers.length === 0,
+        "Tutorial isolated cleanly"
+      );
+      assert(
+        "Level 2 expanded has >=5 embers, >=6 bumpers, >=3 hoppers",
+        LEVELS[1].layoutMode === "expanded" &&
+          LEVELS[1].embers.nodes.length >= 5 &&
+          LEVELS[1].thermopiles.activeBumperCount >= 6 &&
+          LEVELS[1].hoppers.length >= 3,
+        "Level 2 challenge verified"
+      );
+
+      // 3. Collision clamping on isolated explorer
+      if (typeof window.IndustrialExplorer === "function") {
+        const exp = new window.IndustrialExplorer();
+        const bounds = { minX: 10, maxX: 470, minY: 6, groundY: 226 };
+        exp.resetToFloor(4, 226);
+        exp.update(0.05, { left: true, right: false, down: false, jumpHeld: false, jumpPressed: false }, bounds, []);
+        assert("Left boundary wall clamps explorer", exp.x >= bounds.minX + exp.halfW, `x=${exp.x}`);
+        exp.resetToFloor(200, 226);
+        exp.update(0.02, { left: false, right: false, down: false, jumpHeld: true, jumpPressed: true }, bounds, []);
+        assert("Jump launches upward with negative vy", exp.vy < 0 && !exp.grounded, `vy=${exp.vy.toFixed(1)}`);
+      }
+
+      // 4. Indirect-only thermopile & distinct ember gating
+      if (typeof window.ThermopileArraySystem === "function") {
+        const tp = new window.ThermopileArraySystem(4);
+        tp.configure({ minDistinctEmbersPerArray: [2, 1, 1, 1] });
+        const r1 = tp.addCharge(0, 50, 0);
+        const dup = tp.addCharge(0, 50, 0);
+        const r2 = tp.addCharge(0, 50, 1);
+        assert(
+          "Distinct cooling embers enforced on BIN 01",
+          !r1.rejectedDuplicate && dup.rejectedDuplicate && r2.state === "FULL",
+          `afterDup=${dup.charge}%, afterEmber2=${r2.charge}%`
+        );
+      }
+
+      // 5. Sequential auxiliary door seal release
+      if (typeof window.AuxiliaryDoorSystem === "function" && typeof window.ThermopileArraySystem === "function") {
+        const tp = new window.ThermopileArraySystem(4);
+        const door = new window.AuxiliaryDoorSystem();
+        door.configure({ anchor: "headhouse_base", requiredArrays: [0, 1] });
+        tp.addCharge(1, 100, 1); // fill seal 2 BEFORE seal 1
+        door.update(0.05, { W: 480, wallW: 10, towerX: 72, towerW: 53, groundY: 226 }, [], tp, null);
+        assert("Door blocks Seal 2 until Seal 1 is full", door.unlockedStages === 0 && !door.unlocked, `stages=${door.unlockedStages}`);
+        tp.addCharge(0, 100, 0);
+        door.update(0.05, { W: 480, wallW: 10, towerX: 72, towerW: 53, groundY: 226 }, [], tp, null);
+        door.update(0.5, { W: 480, wallW: 10, towerX: 72, towerW: 53, groundY: 226 }, [], tp, null);
+        assert("Door releases seals sequentially & unlocks", door.unlockedStages === 2 && door.unlocked, `stages=${door.unlockedStages}`);
+      }
+
+      // 6. Audio engine availability
+      assert("Procedural music & SFX engine loaded", typeof window.GranaryAudio === "function", "audio.js ready");
+
+      console.table(checks);
+      return checks;
     }
 
     _renderDiagnostics(ctx) {

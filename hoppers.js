@@ -142,8 +142,10 @@
       this.syncLayout(world);
 
       let playerHit = null;
+      let didClank = false;
 
       for (const h of this.hoppers) {
+        const wasJammed = Boolean(h.jammed);
         let t;
         h.rattle = 0;
         h.surging = false;
@@ -181,6 +183,10 @@
             h.jammed = true;
             h.rattle = Math.sin(this.time * 42) * 0.9;
           }
+        }
+
+        if (h.jammed && !wasJammed) {
+          didClank = true;
         }
 
         h.x = lerp(h.x0, h.x1, t) + h.rattle;
@@ -253,7 +259,7 @@
         p.vy += 32 * dt;
       }
 
-      return { playerHit };
+      return { playerHit, didClank };
     }
 
     render(ctx) {

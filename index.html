@@ -211,6 +211,15 @@
           </div>
 
           <div class="settings-list">
+            <label class="setting-row" for="setting-music">
+              <div>
+                <span class="setting-name">Background Music</span>
+                <span class="setting-desc">Atmospheric dusk industrial synth track matching each level.</span>
+              </div>
+              <input type="checkbox" id="setting-music" class="toggle-input" checked />
+              <span class="toggle-track" aria-hidden="true"></span>
+            </label>
+
             <label class="setting-row" for="setting-sfx">
               <div>
                 <span class="setting-name">UI &amp; Steam Audio</span>
@@ -377,6 +386,7 @@
   <script src="embers.js" defer></script>
   <script src="hoppers.js" defer></script>
   <script src="door.js" defer></script>
+  <script src="audio.js" defer></script>
   <script src="game.js" defer></script>
 </body>
 </html>

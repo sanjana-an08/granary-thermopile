@@ -125,6 +125,7 @@
       this.blinkTimer = 2.6;
       this.isBlinking = false;
       this.dustTimer = 0;
+      this.stepSoundTimer = 0;
       this.dustParticles = [];
       this.shadowY = 226;
       this.invulnTimer = 0; // brief immunity blink after hitting a clogged hopper
@@ -396,17 +397,21 @@
         }
       }
 
+      let didLand = false;
       if (!wasGrounded && landedThisFrame && preImpactVy > 55) {
         this.landingBounce = 1;
         this._spawnDustBurst(6, 1.15);
+        didLand = true;
       }
 
       this.landingBounce = Math.max(0, this.landingBounce - dt * 8.5);
       this.shadowY = this._findSupportYBelow(bounds.groundY, colliders);
 
-      // Update animation state
+      // Update animation state & stride footstep trigger
+      let didStep = false;
       if (!this.grounded) {
         this.animState = this.vy < 0 ? "JUMP" : "FALL";
+        this.stepSoundTimer = 0;
       } else if (Math.abs(this.vx) > 6) {
         this.animState = "WALK";
         this.walkCycle += dt * (Math.abs(this.vx) / this.maxSpeed) * 10.5;
@@ -415,14 +420,20 @@
           this.dustTimer = 0;
           this._spawnDustBurst(1, 0.55);
         }
+        this.stepSoundTimer -= dt;
+        if (this.stepSoundTimer <= 0) {
+          this.stepSoundTimer = 0.28;
+          didStep = true;
+        }
       } else {
         this.animState = "IDLE";
         this.walkCycle = 0;
         this.dustTimer = 0;
+        this.stepSoundTimer = 0;
       }
 
       this._updateDust(dt);
-      return { didJump };
+      return { didJump, didLand, didStep };
     }
 
     _findSupportYBelow(groundY, colliders) {
