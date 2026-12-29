@@ -1940,11 +1940,11 @@
         assert("Door releases seals sequentially & unlocks", door.unlockedStages === 2 && door.unlocked, `stages=${door.unlockedStages}`);
       }
 
-      // 6. No time-based / thermal-shutdown failure on Levels 1 & 2 (even after 200+ seconds)
+      // 6. No time-based / thermal-shutdown failure on Levels 1, 2 & 3 (even after 200+ seconds)
       if (typeof window.GrainElevatorEnvironment === "function") {
         let noTimeFail = true;
         const details = [];
-        for (const lvl of LEVELS.slice(0, 2)) {
+        for (const lvl of LEVELS) {
           const testScene = new window.GrainElevatorEnvironment({
             siloCount: CONFIG.siloCount,
             overheatThreshold: CONFIG.overheatThreshold,
