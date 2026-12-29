@@ -1001,6 +1001,7 @@
 
     toggleDebug() {
       this.debugEnabled = !this.debugEnabled;
+      this.scene.showColliders = this.debugEnabled;
       const btn = document.getElementById("btn-debug");
       if (btn) btn.setAttribute("aria-pressed", String(this.debugEnabled));
     }
@@ -1132,6 +1133,7 @@
       return {
         left: keys.has("KeyA") || keys.has("ArrowLeft"),
         right: keys.has("KeyD") || keys.has("ArrowRight"),
+        down: keys.has("KeyS") || keys.has("ArrowDown"),
         jumpHeld: keys.has("Space") || keys.has("KeyW") || keys.has("ArrowUp"),
         jumpPressed,
       };
@@ -1336,15 +1338,15 @@
       const level = this.getActiveLevel();
       const exp = this.scene.explorer;
       const playerLine = exp
-        ? `PLAYER  : ${Math.round(exp.x)},${Math.round(exp.y)} [${exp.animState}]`
+        ? `PLAYER  : ${Math.round(exp.x)},${Math.round(exp.y)} [${exp.animState}/${exp.onPlatformKind}]`
         : `PLAYER  : NONE`;
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
+        `SOLIDS  : ${this.scene.colliders.length} colliders (hitboxes ON)`,
         `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
         `PIXEL   : ${this.scene.bufW}x${this.scene.bufH} @ ${this.scene.scale.toFixed(2)}x`,
-        `CANVAS  : ${this.surface.width}x${this.surface.height} css @ ${this.surface.dpr}x DPR`,
       ];
 
       ctx.save();

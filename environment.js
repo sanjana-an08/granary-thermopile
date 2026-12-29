@@ -327,9 +327,12 @@
       this.smokePuffs = [];
       this.cloudBands = [];
 
-      // Computed world geometry inside pixel buffer
+      // Computed world geometry & single-source-of-truth collision list
       this.world = {};
       this.silos = [];
+      this.colliders = [];
+      this.playBounds = { minX: 10, maxX: 470, minY: 6, groundY: 226 };
+      this.showColliders = false;
 
       // Player explorer character living in the pixel world
       this.explorer =
@@ -385,10 +388,11 @@
       this.hoveredSiloIndex = -1;
       this._computeLayout();
       if (this.explorer) {
-        this.explorer.resetToFloor(
-          Math.floor(this.bufW * 0.24),
-          this.world.groundY
+        const spawnX = Math.max(
+          this.playBounds.minX + 16,
+          Math.min(this.playBounds.maxX - 16, Math.floor(this.world.clusterX + 24))
         );
+        this.explorer.resetToFloor(spawnX, this.world.groundY);
       }
     }
 
@@ -481,9 +485,18 @@
       const chuteEndX = stackCenterX - 3;
       const chuteEndY = stackBaseY - stackH - 14;
 
+      const wallW = 10;
+      this.playBounds = {
+        minX: wallW,
+        maxX: W - wallW,
+        minY: 6,
+        groundY,
+      };
+
       this.world = {
         W,
         H,
+        wallW,
         groundY,
         upperDeckY,
         midDeckY,
@@ -511,9 +524,155 @@
         chuteEndY,
         chimneyX: towerX + Math.floor(towerW * 0.25),
         chimneyY: towerY - 20,
-        furnaceX: Math.max(12, towerX - 58),
+        furnaceX: Math.max(wallW + 4, towerX - 58),
         furnaceY: groundY - 40,
       };
+
+      this._rebuildColliders();
+    }
+
+    _rebuildColliders() {
+      const w = this.world;
+      const gY = w.groundY;
+      const list = [];
+
+      // 1. Solid outer boundary walls & main foundation floor
+      list.push({ kind: "solid", label: "Left Wall", x: 0, y: 0, w: w.wallW, h: w.H });
+      list.push({ kind: "solid", label: "Right Wall", x: w.W - w.wallW, y: 0, w: w.wallW, h: w.H });
+      list.push({ kind: "solid", label: "Foundation Floor", x: 0, y: gY, w: w.W, h: w.H - gY });
+
+      // 2. Solid Furnace Firebox Block (when visible left of tower)
+      if (w.furnaceX + 44 <= w.towerX) {
+        list.push({
+          kind: "solid",
+          label: "Furnace Block",
+          x: w.furnaceX,
+          y: w.furnaceY,
+          w: 42,
+          h: 40,
+        });
+      }
+
+      // 3. Solid Boiler / Machinery Housing
+      list.push({
+        kind: "solid",
+        label: "Boiler Housing",
+        x: w.machineX,
+        y: w.machineY + 6,
+        w: 42,
+        h: gY - (w.machineY + 6),
+      });
+
+      // 4. Mid-Left & Mid-Right Terraced Catwalk Platforms (one-way)
+      const midLeftStart = Math.max(w.wallW, w.towerX - 56);
+      const midLeftEnd = w.towerX + 2;
+      list.push({
+        kind: "oneway",
+        label: "Mid-Left Catwalk",
+        x: midLeftStart,
+        y: w.midDeckY,
+        w: Math.max(16, midLeftEnd - midLeftStart),
+        h: 4,
+      });
+
+      const midRightStart = w.clusterX - 4;
+      const midRightEnd = w.machineX + w.machineW + 14;
+      list.push({
+        kind: "oneway",
+        label: "Mid-Right Catwalk",
+        x: midRightStart,
+        y: w.midDeckY,
+        w: Math.max(24, midRightEnd - midRightStart),
+        h: 4,
+      });
+
+      // 5. Stepping platforms so every terrace is a smooth ≤32px jump
+      // Left steel step platform between floor & mid-left deck
+      const leftStepX = Math.max(w.wallW + 2, w.towerX - 18);
+      list.push({
+        kind: "oneway",
+        label: "Left Step Deck",
+        x: leftStepX,
+        y: gY - 28,
+        w: 26,
+        h: 4,
+      });
+
+      // Center grain hopper access bridge (connects left mid deck across tower front to silos)
+      list.push({
+        kind: "oneway",
+        label: "Headhouse Bridge",
+        x: w.towerX + 4,
+        y: gY - 58,
+        w: Math.max(20, w.clusterX - w.towerX + 4),
+        h: 4,
+      });
+
+      // Intermediate silo gallery ledge (between midDeckY and upperDeckY)
+      const siloGalleryY = gY - 90;
+      list.push({
+        kind: "oneway",
+        label: "Silo Mid Gallery",
+        x: w.clusterX - 12,
+        y: siloGalleryY,
+        w: w.clusterW + 24,
+        h: 4,
+      });
+
+      // Upper silo roof catwalk deck
+      const upStart = w.towerX + w.towerW - 2;
+      const lastSilo = this.silos[this.silos.length - 1];
+      const upEnd = lastSilo ? lastSilo.rect.x + lastSilo.rect.w + 8 : w.clusterX + w.clusterW;
+      list.push({
+        kind: "oneway",
+        label: "Upper Roof Catwalk",
+        x: upStart,
+        y: w.upperDeckY,
+        w: Math.max(20, upEnd - upStart),
+        h: 4,
+      });
+
+      // 6. Elevated Grain Floors built across the golden grain mound & conveyor deck
+      const grainFloor1W = Math.max(36, Math.floor(w.stackW * 0.86));
+      const grainFloor1X = Math.max(w.wallW, w.stackCenterX - Math.floor(grainFloor1W * 0.5));
+      list.push({
+        kind: "oneway",
+        label: "Elevated Grain Floor",
+        x: grainFloor1X,
+        y: gY - 24,
+        w: Math.min(grainFloor1W, w.W - w.wallW - grainFloor1X),
+        h: 4,
+      });
+
+      const grainFloor2W = Math.max(28, Math.floor(w.stackW * 0.46));
+      list.push({
+        kind: "oneway",
+        label: "Grain Crest Deck",
+        x: w.stackCenterX - Math.floor(grainFloor2W * 0.5),
+        y: gY - 46,
+        w: grainFloor2W,
+        h: 4,
+      });
+
+      // 7. Sloped Solid Gravity Chute (walkable steel trough from right silo down to grain crest)
+      list.push({
+        kind: "slope",
+        label: "Gravity Chute",
+        x0: w.chuteStartX,
+        y0: w.chuteStartY - 1,
+        x1: w.chuteEndX,
+        y1: w.chuteEndY - 1,
+      });
+
+      // Store reusable right-side wall reference height for rendering
+      w.grainFloor1Y = gY - 24;
+      w.grainFloor2Y = gY - 46;
+      w.grainFloor1W = grainFloor1W;
+      w.grainFloor2W = grainFloor2W;
+      w.siloGalleryY = siloGalleryY;
+      w.leftStepX = leftStepX;
+
+      this.colliders = list;
     }
 
     _rebuildSkyCache() {
@@ -653,7 +812,10 @@
 
       this._updateAtmosphere(dt);
       if (this.explorer) {
-        this.explorer.updateAmbient(dt, this.world.groundY, this.bufW);
+        if (!this.explorer.initialized) {
+          this.explorer.resetToFloor(Math.floor(this.world.clusterX + 24), this.world.groundY);
+        }
+        this.explorer.updateAmbient(dt, this.world.groundY, this.playBounds);
       }
     }
 
@@ -691,9 +853,15 @@
 
       let didJump = false;
       if (this.explorer && playerInput) {
-        const visMinX = Math.max(0, Math.ceil(-this.offsetX / this.scale));
-        const visMaxX = Math.min(this.bufW, Math.floor((viewW - this.offsetX) / this.scale));
-        const res = this.explorer.update(dt, playerInput, this.world.groundY, visMinX, visMaxX);
+        const visMinX = Math.max(this.playBounds.minX, Math.ceil(-this.offsetX / this.scale));
+        const visMaxX = Math.min(this.playBounds.maxX, Math.floor((viewW - this.offsetX) / this.scale));
+        const bounds = {
+          minX: visMinX,
+          maxX: Math.max(visMinX + 40, visMaxX),
+          minY: this.playBounds.minY,
+          groundY: this.playBounds.groundY,
+        };
+        const res = this.explorer.update(dt, playerInput, bounds, this.colliders);
         didJump = Boolean(res && res.didJump);
       }
 
@@ -870,12 +1038,21 @@
       // 12. Heavy machinery: belt conveyor, spinning gears, boiler & grain hopper
       this._drawMachinery(ctx);
 
-      // 13. Monumental golden grain stack, sacks, retaining boards & spills
+      // 13. Monumental golden grain stack, elevated grain floors, sacks & spills
       this._drawGrainStack(ctx);
+      this._drawElevatedGrainFloors(ctx);
+
+      // 13.2. Solid riveted boundary retaining walls framing the playable yard
+      this._drawBoundaryWalls(ctx);
 
       // 13.5. Industrial Explorer character (helmet, work clothes, animations)
       if (this.explorer) {
-        this.explorer.render(ctx, this.world.groundY);
+        this.explorer.render(ctx);
+      }
+
+      // Optional collision wireframe overlay (shown when Diagnostics F3 is active)
+      if (this.showColliders) {
+        this._drawCollidersDebug(ctx);
       }
 
       // 14. Active steam/ember particles & drifting golden dust motes
@@ -1499,8 +1676,19 @@
       const upEnd = w.silos[w.silos.length - 1].rect.x + w.silos[w.silos.length - 1].rect.w + 8;
       this._drawCatwalkDeck(ctx, upStart, w.upperDeckY, upEnd - upStart, true);
 
+      // Silo mid-gallery platform (connects smoothly to sloped chute & upper catwalk)
+      this._drawCatwalkDeck(ctx, w.clusterX - 12, w.siloGalleryY, w.clusterW + 24, true);
+
+      // Headhouse crosswalk bridge linking mid-left deck across tower front to mid-right deck
+      this._drawCatwalkDeck(ctx, w.towerX + 4, w.midDeckY, Math.max(20, w.clusterX - w.towerX + 4), true);
+
+      // Left step platform (28px above floor so jumping onto terraces is effortless)
+      this._drawCatwalkDeck(ctx, w.leftStepX, w.groundY - 28, 26, false);
+      pxRect(ctx, w.leftStepX + 2, w.groundY - 24, 2, 24, PAL.iron1);
+      pxRect(ctx, w.leftStepX + 22, w.groundY - 24, 2, 24, PAL.iron1);
+
       // Mid terrace platform running left-to-right across the complex
-      const midLeftStart = Math.max(8, w.towerX - 56);
+      const midLeftStart = Math.max(w.wallW, w.towerX - 56);
       const midLeftEnd = w.towerX + 2;
       this._drawCatwalkDeck(ctx, midLeftStart, w.midDeckY, midLeftEnd - midLeftStart, true);
 
@@ -1689,13 +1877,105 @@
       pxRect(ctx, cx + halfW, by - 9, 2, 9, PAL.brown4);
 
       // Stacked burlap grain sacks leaning neatly on the sunlit right edge of the mound
-      const sackX = Math.min(this.bufW - 16, cx + halfW + 4);
-      if (sackX + 13 <= this.bufW) {
+      const sackX = Math.min(this.bufW - this.world.wallW - 14, cx + halfW + 4);
+      if (sackX + 13 <= this.bufW - this.world.wallW) {
         pxRect(ctx, sackX, by - 7, 13, 7, PAL.brown3);
         pxRect(ctx, sackX + 2, by - 6, 9, 4, PAL.gold2);
         pxRect(ctx, sackX + 2, by - 13, 10, 6, PAL.brown4);
         pxRect(ctx, sackX + 4, by - 12, 6, 3, PAL.gold3);
       }
+    }
+
+    _drawElevatedGrainFloors(ctx) {
+      const w = this.world;
+      const gY = w.groundY;
+
+      // Tiered timber-and-steel elevated grain decks embedded cleanly in the grain pile
+      const decks = [
+        {
+          x: Math.max(w.wallW, w.stackCenterX - Math.floor(w.grainFloor1W * 0.5)),
+          y: w.grainFloor1Y,
+          w: Math.min(w.grainFloor1W, w.W - w.wallW - Math.max(w.wallW, w.stackCenterX - Math.floor(w.grainFloor1W * 0.5))),
+        },
+        {
+          x: w.stackCenterX - Math.floor(w.grainFloor2W * 0.5),
+          y: w.grainFloor2Y,
+          w: w.grainFloor2W,
+        },
+      ];
+
+      for (const d of decks) {
+        // Timber support posts down to the foundation floor
+        pxRect(ctx, d.x + 2, d.y + 4, 2, gY - (d.y + 4), PAL.brown1);
+        pxRect(ctx, d.x + d.w - 4, d.y + 4, 2, gY - (d.y + 4), PAL.brown1);
+        // Solid plank floor with golden top highlight
+        pxRect(ctx, d.x, d.y, d.w, 4, PAL.brown3);
+        pxRect(ctx, d.x, d.y, d.w, 1, PAL.gold4);
+        pxRect(ctx, d.x, d.y + 3, d.w, 1, PAL.brown0);
+        // Riveted corner brackets
+        pxRect(ctx, d.x, d.y, 2, 4, PAL.iron4);
+        pxRect(ctx, d.x + d.w - 2, d.y, 2, 4, PAL.iron4);
+        for (let px = d.x + 6; px < d.x + d.w - 4; px += 8) {
+          pxDot(ctx, px, d.y + 2, PAL.gold2);
+        }
+      }
+    }
+
+    _drawBoundaryWalls(ctx) {
+      const w = this.world;
+      const wallW = w.wallW;
+
+      const drawWall = (x, isLeft) => {
+        pxRect(ctx, x, 0, wallW, w.H, PAL.iron1);
+        pxRect(ctx, isLeft ? x + wallW - 2 : x, 0, 2, w.H, PAL.iron4);
+        pxRect(ctx, isLeft ? x + wallW - 1 : x, 0, 1, w.H, PAL.gold2);
+        for (let y = 12; y < w.H; y += 16) {
+          pxRect(ctx, x, y, wallW, 2, PAL.iron0);
+          pxDot(ctx, isLeft ? x + wallW - 3 : x + 2, y + 6, PAL.iron5);
+        }
+        for (let y = w.groundY - 22; y < w.groundY; y += 4) {
+          pxRect(ctx, isLeft ? x + wallW - 3 : x + 1, y, 2, 2, y % 8 === 0 ? PAL.gold3 : PAL.iron0);
+        }
+      };
+
+      drawWall(0, true);
+      drawWall(w.W - wallW, false);
+    }
+
+    _drawCollidersDebug(ctx) {
+      ctx.save();
+      ctx.lineWidth = 1;
+      for (const col of this.colliders) {
+        if (col.kind === "solid") {
+          ctx.strokeStyle = "rgba(255, 196, 61, 0.9)";
+          ctx.fillStyle = "rgba(255, 160, 40, 0.14)";
+          ctx.fillRect(col.x, col.y, col.w, col.h);
+          ctx.strokeRect(col.x + 0.5, col.y + 0.5, col.w - 1, col.h - 1);
+        } else if (col.kind === "oneway") {
+          ctx.strokeStyle = "rgba(104, 224, 212, 0.95)";
+          ctx.fillStyle = "rgba(104, 224, 212, 0.2)";
+          ctx.fillRect(col.x, col.y, col.w, col.h);
+          ctx.strokeRect(col.x + 0.5, col.y + 0.5, col.w - 1, col.h - 1);
+        } else if (col.kind === "slope") {
+          ctx.strokeStyle = "rgba(255, 126, 31, 0.95)";
+          ctx.beginPath();
+          ctx.moveTo(col.x0, col.y0);
+          ctx.lineTo(col.x1, col.y1);
+          ctx.stroke();
+        }
+      }
+
+      if (this.explorer) {
+        const e = this.explorer;
+        ctx.strokeStyle = "rgba(130, 255, 120, 0.95)";
+        ctx.strokeRect(
+          Math.round(e.x - e.halfW) + 0.5,
+          Math.round(e.y - e.height) + 0.5,
+          e.halfW * 2 - 1,
+          e.height - 1
+        );
+      }
+      ctx.restore();
     }
 
     _drawParticles(ctx) {

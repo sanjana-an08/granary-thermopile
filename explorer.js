@@ -1,7 +1,8 @@
 /* ==========================================================================
    Granary Thermopile — 2D Pixel-Art Industrial Explorer Character
    Smooth horizontal movement, responsive jump/gravity physics, coyote time,
-   jump buffering, screen boundary clamping, and idle/walk/jump/fall frames.
+   jump buffering, drop-through platforms, and accurate AABB + slope collision
+   against solid walls, elevated grain floors, platforms, and chutes.
    ========================================================================== */
 
 (() => {
@@ -40,6 +41,10 @@
     return Math.max(lo, Math.min(hi, v));
   }
 
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
   function pxRect(ctx, x, y, w, h, color) {
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
@@ -70,31 +75,41 @@
     ctx.restore();
   }
 
+  function slopeYAt(slope, x) {
+    const span = slope.x1 - slope.x0;
+    if (Math.abs(span) < 0.001) return Math.min(slope.y0, slope.y1);
+    const t = clamp((x - slope.x0) / span, 0, 1);
+    return lerp(slope.y0, slope.y1, t);
+  }
+
   class IndustrialExplorer {
     constructor() {
-      // Logical pixel-buffer dimensions of character hitbox
-      this.halfW = 7;
-      this.height = 24;
+      // Hitbox dimensions (origin = bottom-center of boots)
+      this.halfW = 6;
+      this.height = 23;
 
-      // World position (bottom-center of boots in pixel-buffer coordinates)
+      // Position & velocity
       this.x = 120;
       this.y = 226;
       this.vx = 0;
       this.vy = 0;
       this.facing = 1; // 1 = right, -1 = left
       this.grounded = true;
+      this.onSlope = false;
+      this.onPlatformKind = "solid"; // solid | oneway | slope
+      this.dropThroughTimer = 0;
       this.initialized = false;
 
-      // Tuned physics constants (in pixel-buffer units per second)
-      this.maxSpeed = 94;
-      this.groundAccel = 660;
-      this.groundDecel = 720;
-      this.airAccel = 460;
-      this.airDecel = 220;
-      this.jumpVelocity = -172;
-      this.gravityRise = 430;
-      this.gravityFall = 590;
-      this.maxFallSpeed = 260;
+      // Tuned physics (max jump height ≈ 45px so every ≤34px terrace step is crisp!)
+      this.maxSpeed = 98;
+      this.groundAccel = 720;
+      this.groundDecel = 780;
+      this.airAccel = 520;
+      this.airDecel = 210;
+      this.jumpVelocity = -204;
+      this.gravityRise = 460;
+      this.gravityFall = 620;
+      this.maxFallSpeed = 280;
 
       // Game-feel helpers
       this.coyoteDuration = 0.1;
@@ -111,15 +126,20 @@
       this.isBlinking = false;
       this.dustTimer = 0;
       this.dustParticles = [];
+      this.shadowY = 226;
     }
 
     resetToFloor(startX, groundY) {
       this.x = startX;
       this.y = groundY;
+      this.shadowY = groundY;
       this.vx = 0;
       this.vy = 0;
       this.facing = 1;
       this.grounded = true;
+      this.onSlope = false;
+      this.onPlatformKind = "solid";
+      this.dropThroughTimer = 0;
       this.coyoteTimer = this.coyoteDuration;
       this.jumpBufferTimer = 0;
       this.landingBounce = 0;
@@ -129,29 +149,26 @@
       this.initialized = true;
     }
 
-    requestJump() {
-      this.jumpBufferTimer = this.jumpBufferDuration;
-    }
-
-    updateAmbient(dt, groundY, bufW) {
+    updateAmbient(dt, groundY, bounds) {
       if (!this.initialized) {
-        this.resetToFloor(Math.floor(bufW * 0.24), groundY);
+        this.resetToFloor(Math.floor(bounds.minX + 34), groundY);
       } else {
-        this.x = clamp(this.x, this.halfW + 4, bufW - this.halfW - 4);
-        this.y = groundY;
+        this.x = clamp(this.x, bounds.minX + this.halfW, bounds.maxX - this.halfW);
+        this.y = Math.min(this.y, groundY);
       }
       this.vx = 0;
       this.vy = 0;
       this.grounded = true;
+      this.shadowY = this.y;
       this.animState = "IDLE";
       this.animTime += dt;
       this._updateBlink(dt);
       this._updateDust(dt);
     }
 
-    update(dt, input, groundY, minBoundX, maxBoundX) {
+    update(dt, input, bounds, colliders = []) {
       if (!this.initialized) {
-        this.resetToFloor(Math.floor((minBoundX + maxBoundX) * 0.28), groundY);
+        this.resetToFloor(Math.floor(bounds.minX + 34), bounds.groundY);
       }
 
       this.animTime += dt;
@@ -159,7 +176,7 @@
 
       const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 
-      // Horizontal acceleration & smooth deceleration
+      // Horizontal acceleration & crisp deceleration
       const accel = this.grounded ? this.groundAccel : this.airAccel;
       const decel = this.grounded ? this.groundDecel : this.airDecel;
 
@@ -167,12 +184,23 @@
         this.facing = moveDir;
         this.vx += moveDir * accel * dt;
         this.vx = clamp(this.vx, -this.maxSpeed, this.maxSpeed);
+      } else if (Math.abs(this.vx) <= decel * dt) {
+        this.vx = 0;
       } else {
-        if (Math.abs(this.vx) <= decel * dt) {
-          this.vx = 0;
-        } else {
-          this.vx -= Math.sign(this.vx) * decel * dt;
-        }
+        this.vx -= Math.sign(this.vx) * decel * dt;
+      }
+
+      // Drop-through one-way elevated platforms with S / ArrowDown
+      if (this.dropThroughTimer > 0) {
+        this.dropThroughTimer = Math.max(0, this.dropThroughTimer - dt);
+      }
+      if (input.down && this.grounded && (this.onPlatformKind === "oneway" || this.onPlatformKind === "slope")) {
+        this.dropThroughTimer = 0.2;
+        this.grounded = false;
+        this.onSlope = false;
+        this.onPlatformKind = "air";
+        this.y += 2;
+        this.vy = 40;
       }
 
       // Coyote time & jump buffer
@@ -192,6 +220,8 @@
       if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
         this.vy = this.jumpVelocity;
         this.grounded = false;
+        this.onSlope = false;
+        this.onPlatformKind = "air";
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
         this.landingBounce = 0;
@@ -199,61 +229,172 @@
         this._spawnDustBurst(5, 1.0);
       }
 
-      // Variable jump height when player releases Space early while rising
-      if (!input.jumpHeld && this.vy < -55) {
+      // Variable jump height on early Space release
+      if (!input.jumpHeld && this.vy < -72) {
         this.vy += this.gravityRise * 1.45 * dt;
       }
 
-      // Gravity (slightly snappier while falling)
+      // Gravity (slightly snappier while descending)
       const g = this.vy < 0 ? this.gravityRise : this.gravityFall;
       this.vy = Math.min(this.maxFallSpeed, this.vy + g * dt);
 
-      // Integrate position
-      this.x += this.vx * dt;
-      this.y += this.vy * dt;
-
-      // Proper horizontal screen boundaries (strictly keep explorer on-screen)
-      const minX = minBoundX + this.halfW + 4;
-      const maxX = Math.max(minX, maxBoundX - this.halfW - 4);
-      if (this.x < minX) {
-        this.x = minX;
-        if (this.vx < 0) this.vx = 0;
-      } else if (this.x > maxX) {
-        this.x = maxX;
-        if (this.vx > 0) this.vx = 0;
-      }
-
-      // Ceiling boundary
-      const minY = this.height + 8;
-      if (this.y < minY) {
-        this.y = minY;
-        if (this.vy < 0) this.vy = 0;
-      }
-
-      // Ground collision & landing bounce feedback
+      // Sub-step large moves to prevent tunneling through thin platforms or walls
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(this.vx * dt), Math.abs(this.vy * dt)) / 4));
+      const subDt = dt / steps;
       const wasGrounded = this.grounded;
-      if (this.y >= groundY) {
-        this.y = groundY;
-        if (!wasGrounded && this.vy > 45) {
-          this.landingBounce = 1;
-          this._spawnDustBurst(6, 1.2);
+      const preImpactVy = this.vy;
+
+      let landedThisFrame = false;
+
+      for (let s = 0; s < steps; s += 1) {
+        const prevY = this.y;
+        const wasOnSlope = this.onSlope;
+
+        // ---- 1. Horizontal step + solid wall collision ----
+        this.x += this.vx * subDt;
+
+        // Playable left/right boundary walls
+        const minX = bounds.minX + this.halfW;
+        const maxX = Math.max(minX, bounds.maxX - this.halfW);
+        if (this.x < minX) {
+          this.x = minX;
+          if (this.vx < 0) this.vx = 0;
+        } else if (this.x > maxX) {
+          this.x = maxX;
+          if (this.vx > 0) this.vx = 0;
         }
-        this.vy = 0;
-        this.grounded = true;
-      } else {
+
+        const bodyTop = this.y - this.height + 2;
+        const bodyBottom = this.y - 2; // 2px seam margin so boots glide cleanly across joined floors
+        for (const col of colliders) {
+          if (col.kind !== "solid") continue;
+          const overlapsY = bodyBottom > col.y && bodyTop < col.y + col.h;
+          if (!overlapsY) continue;
+
+          const pLeft = this.x - this.halfW;
+          const pRight = this.x + this.halfW;
+          if (pRight > col.x && pLeft < col.x + col.w) {
+            if (this.vx > 0) {
+              this.x = col.x - this.halfW;
+              this.vx = 0;
+            } else if (this.vx < 0) {
+              this.x = col.x + col.w + this.halfW;
+              this.vx = 0;
+            } else {
+              // Resolve gently to nearest side if pushed inside by resize
+              const pushLeft = pRight - col.x;
+              const pushRight = col.x + col.w - pLeft;
+              this.x += pushLeft < pushRight ? -pushLeft : pushRight;
+            }
+          }
+        }
+
+        // ---- 2. Vertical step + solid / one-way / slope collision ----
+        this.y += this.vy * subDt;
         this.grounded = false;
+        this.onSlope = false;
+        this.onPlatformKind = "air";
+
+        const pLeft = this.x - this.halfW + 1;
+        const pRight = this.x + this.halfW - 1;
+
+        // Solid blocks (floor top & ceiling underside)
+        for (const col of colliders) {
+          if (col.kind !== "solid") continue;
+          const overlapsX = pRight > col.x && pLeft < col.x + col.w;
+          if (!overlapsX) continue;
+
+          // Landing on top surface
+          if (this.vy >= 0 && prevY <= col.y + 4 && this.y >= col.y) {
+            this.y = col.y;
+            this.vy = 0;
+            this.grounded = true;
+            this.onPlatformKind = "solid";
+            landedThisFrame = true;
+          }
+          // Head bump on underside
+          else if (
+            this.vy < 0 &&
+            prevY - this.height >= col.y + col.h - 4 &&
+            this.y - this.height < col.y + col.h
+          ) {
+            this.y = col.y + col.h + this.height;
+            this.vy = 0;
+          }
+        }
+
+        // Elevated one-way platforms & grain floors
+        if (this.dropThroughTimer <= 0 && this.vy >= 0) {
+          for (const col of colliders) {
+            if (col.kind !== "oneway") continue;
+            const overlapsX = pRight > col.x && pLeft < col.x + col.w;
+            if (!overlapsX) continue;
+
+            if (prevY <= col.y + 5 && this.y >= col.y) {
+              this.y = col.y;
+              this.vy = 0;
+              this.grounded = true;
+              this.onPlatformKind = "oneway";
+              landedThisFrame = true;
+            }
+          }
+        }
+
+        // Sloped solid chute structures
+        if (this.dropThroughTimer <= 0 && this.vy >= 0) {
+          for (const col of colliders) {
+            if (col.kind !== "slope") continue;
+            const sMinX = Math.min(col.x0, col.x1) - 3;
+            const sMaxX = Math.max(col.x0, col.x1) + 3;
+            if (this.x < sMinX || this.x > sMaxX) continue;
+
+            const surfaceY = slopeYAt(col, this.x);
+            const canStick = wasOnSlope && !didJump && this.y <= surfaceY + 7 && this.y >= surfaceY - 8;
+            const fallingOnto = prevY <= surfaceY + 6 && this.y >= surfaceY - 1;
+            if (canStick || fallingOnto) {
+              this.y = surfaceY;
+              this.vy = 0;
+              this.grounded = true;
+              this.onSlope = true;
+              this.onPlatformKind = "slope";
+              landedThisFrame = true;
+            }
+          }
+        }
+
+        // Hard ceiling clamp
+        const minY = bounds.minY + this.height;
+        if (this.y < minY) {
+          this.y = minY;
+          if (this.vy < 0) this.vy = 0;
+        }
+
+        // Hard ground safety net (prevents ever falling outside the playable area)
+        if (this.y >= bounds.groundY) {
+          this.y = bounds.groundY;
+          this.vy = 0;
+          this.grounded = true;
+          this.onPlatformKind = "solid";
+          landedThisFrame = true;
+        }
+      }
+
+      if (!wasGrounded && landedThisFrame && preImpactVy > 55) {
+        this.landingBounce = 1;
+        this._spawnDustBurst(6, 1.15);
       }
 
       this.landingBounce = Math.max(0, this.landingBounce - dt * 8.5);
+      this.shadowY = this._findSupportYBelow(bounds.groundY, colliders);
 
-      // Determine animation state
+      // Update animation state
       if (!this.grounded) {
         this.animState = this.vy < 0 ? "JUMP" : "FALL";
       } else if (Math.abs(this.vx) > 6) {
         this.animState = "WALK";
         this.walkCycle += dt * (Math.abs(this.vx) / this.maxSpeed) * 10.5;
         this.dustTimer += dt;
-        if (this.dustTimer >= 0.16) {
+        if (this.dustTimer >= 0.15) {
           this.dustTimer = 0;
           this._spawnDustBurst(1, 0.55);
         }
@@ -265,6 +406,29 @@
 
       this._updateDust(dt);
       return { didJump };
+    }
+
+    _findSupportYBelow(groundY, colliders) {
+      let best = groundY;
+      for (const col of colliders) {
+        if (col.kind === "solid" || col.kind === "oneway") {
+          if (this.x + this.halfW > col.x && this.x - this.halfW < col.x + col.w) {
+            if (col.y >= this.y - 1 && col.y < best) {
+              best = col.y;
+            }
+          }
+        } else if (col.kind === "slope") {
+          const sMinX = Math.min(col.x0, col.x1) - 2;
+          const sMaxX = Math.max(col.x0, col.x1) + 2;
+          if (this.x >= sMinX && this.x <= sMaxX) {
+            const sy = slopeYAt(col, this.x);
+            if (sy >= this.y - 1 && sy < best) {
+              best = sy;
+            }
+          }
+        }
+      }
+      return best;
     }
 
     _updateBlink(dt) {
@@ -304,7 +468,7 @@
       }
     }
 
-    render(ctx, groundY) {
+    render(ctx) {
       // 1. Dust puffs behind/around boots
       for (const d of this.dustParticles) {
         const t = d.life / d.maxLife;
@@ -314,29 +478,27 @@
         ctx.restore();
       }
 
-      // 2. Ground contact shadow directly beneath explorer (shrinks subtly while jumping)
-      const heightAboveFloor = Math.max(0, groundY - this.y);
-      const shadowScale = clamp(1 - heightAboveFloor / 95, 0.35, 1);
-      const shadowW = Math.max(6, Math.round(14 * shadowScale));
+      // 2. Contact shadow projected onto nearest surface below explorer
+      const heightAboveSurface = Math.max(0, this.shadowY - this.y);
+      const shadowScale = clamp(1 - heightAboveSurface / 95, 0.3, 1);
+      const shadowW = Math.max(6, Math.round(13 * shadowScale));
       ctx.save();
-      ctx.globalAlpha = 0.44 * shadowScale;
-      pxRect(ctx, Math.round(this.x - shadowW * 0.5), groundY + 1, shadowW, 2, EXP_PAL.shadow);
+      ctx.globalAlpha = 0.45 * shadowScale;
+      pxRect(ctx, Math.round(this.x - shadowW * 0.5), Math.round(this.shadowY), shadowW, 2, EXP_PAL.shadow);
       ctx.restore();
 
-      // 3. Draw pixel-art explorer character (mirrored cleanly by facing direction)
+      // 3. Draw pixel-art explorer character
       const cx = Math.round(this.x);
       const baseY = Math.round(this.y);
 
-      // Subtle vertical bob depending on animation state
       let bobY = 0;
-      let crouchY = this.landingBounce > 0.35 ? 1 : 0;
+      const crouchY = this.landingBounce > 0.35 ? 1 : 0;
       if (this.animState === "IDLE") {
         bobY = Math.sin(this.animTime * 2.8) > 0.4 ? -1 : 0;
       } else if (this.animState === "WALK") {
         bobY = Math.abs(Math.sin(this.walkCycle)) > 0.55 ? -1 : 0;
       }
 
-      // Compute 4-frame leg & arm pose offsets (in local right-facing space)
       let leftLegX = -3;
       let leftLegY = 0;
       let rightLegX = 1;
@@ -375,7 +537,6 @@
         frontArmY = -4;
         backArmX = -6;
         backArmY = -4;
-        bodyLean = 0;
       }
 
       ctx.save();
@@ -403,18 +564,18 @@
       pxRect(ctx, backArmX, torsoTop + 2 + backArmY, 3, 6, EXP_PAL.suitShade);
       pxRect(ctx, backArmX, torsoTop + 7 + backArmY, 3, 2, EXP_PAL.glove);
 
-      // Thermocouple explorer backpack on back
+      // Thermocouple explorer backpack
       pxRect(ctx, -6, torsoTop + 1, 4, 8, EXP_PAL.packBody);
       pxRect(ctx, -5, torsoTop + 1, 2, 7, EXP_PAL.packHi);
       const ledOn = Math.sin(this.animTime * 4) > -0.2;
       pxDot(ctx, -6, torsoTop + 3, ledOn ? EXP_PAL.packLed : EXP_PAL.vestMid);
 
-      // Back leg & heavy steel-toe boot
+      // Back leg & boot
       pxRect(ctx, leftLegX, -7 + leftLegY, 3, 5, EXP_PAL.suitShade);
       pxRect(ctx, leftLegX, -2 + leftLegY, 4, 2, EXP_PAL.bootMain);
       pxDot(ctx, leftLegX + 3, -2 + leftLegY, EXP_PAL.bootHi);
 
-      // Front leg & heavy steel-toe boot
+      // Front leg & boot
       pxRect(ctx, rightLegX, -7 + rightLegY, 3, 5, EXP_PAL.suitMain);
       pxRect(ctx, rightLegX, -2 + rightLegY, 4, 2, EXP_PAL.bootMain);
       pxRect(ctx, rightLegX + 2, -2 + rightLegY, 2, 1, EXP_PAL.bootHi);
@@ -423,7 +584,6 @@
       pxRect(ctx, -3 + bodyLean, torsoTop, 7, 9 - crouchY, EXP_PAL.suitMain);
       pxRect(ctx, -3 + bodyLean, torsoTop, 2, 9 - crouchY, EXP_PAL.suitShade);
       pxRect(ctx, 2 + bodyLean, torsoTop, 2, 8 - crouchY, EXP_PAL.suitLight);
-      // High-visibility safety vest bands across chest & shoulders
       pxRect(ctx, -2 + bodyLean, torsoTop + 2, 6, 1, EXP_PAL.vestHi);
       pxRect(ctx, -2 + bodyLean, torsoTop + 4, 6, 1, EXP_PAL.helmetMid);
       pxRect(ctx, -2 + bodyLean, torsoTop + 1, 1, 5, EXP_PAL.vestMid);
@@ -437,24 +597,20 @@
       // Head / face
       pxRect(ctx, -2 + bodyLean, headTop + 3, 6, 5, EXP_PAL.skinLight);
       pxRect(ctx, -2 + bodyLean, headTop + 3, 1, 5, EXP_PAL.skinShade);
-      // Expressive pixel eye facing forward (with occasional blink)
       if (this.isBlinking) {
         pxRect(ctx, 2 + bodyLean, headTop + 5, 2, 1, EXP_PAL.skinShade);
       } else {
         pxRect(ctx, 2 + bodyLean, headTop + 4, 1, 2, EXP_PAL.eye);
       }
-      // Collar trim
       pxRect(ctx, -2 + bodyLean, headTop + 7, 6, 1, EXP_PAL.suitShade);
 
-      // Golden-yellow safety helmet (hard hat) with visor brim & glowing headlamp
+      // Golden-yellow safety helmet & glowing headlamp
       pxRect(ctx, -3 + bodyLean, headTop, 7, 3, EXP_PAL.helmetMid);
       pxRect(ctx, -2 + bodyLean, headTop - 1, 5, 1, EXP_PAL.helmetMain);
       pxRect(ctx, -1 + bodyLean, headTop - 1, 3, 1, EXP_PAL.helmetLight);
       pxRect(ctx, -3 + bodyLean, headTop + 1, 2, 2, EXP_PAL.helmetShade);
-      // Hard-hat brim extending over brow
       pxRect(ctx, -3 + bodyLean, headTop + 2, 9, 1, EXP_PAL.helmetMain);
       pxRect(ctx, 2 + bodyLean, headTop + 2, 4, 1, EXP_PAL.helmetLight);
-      // Front headlamp bulb
       pxRect(ctx, 3 + bodyLean, headTop, 2, 2, EXP_PAL.lampGlow);
       pxDot(ctx, 4 + bodyLean, headTop + 1, EXP_PAL.lampCore);
 
