@@ -802,6 +802,7 @@
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
         this.game.scene.disableMovingMachinery = Boolean(level.disableMovingMachinery);
         this.game.scene.capHeatBelowOverheat = Boolean(level.capHeatBelowOverheat);
+        this.game.scene.isTutorial = Boolean(level.isTutorial);
         this.game.scene.configureThermopiles(level.thermopiles || {});
         this.game.scene.configureEmbers(level.embers);
         this.game.scene.configureDoor(level.door);
@@ -1099,6 +1100,7 @@
       // Seed Level 1 (Tutorial) cleanly so the menu screen matches the first experience!
       this.scene.disableMovingMachinery = Boolean(LEVELS[0].disableMovingMachinery);
       this.scene.capHeatBelowOverheat = Boolean(LEVELS[0].capHeatBelowOverheat);
+      this.scene.isTutorial = Boolean(LEVELS[0].isTutorial);
       this.scene.configureThermopiles(LEVELS[0].thermopiles || {});
       this.scene.configureEmbers(LEVELS[0].embers);
       this.scene.configureDoor(LEVELS[0].door);
@@ -1329,21 +1331,25 @@
           : `${energy} kJ · ${load}% Load`;
       }
 
-      // Live step-by-step guidance inside the controlled tutorial level
+      // Live progressive 4-step guidance inside the controlled tutorial level
       const hintEl = document.getElementById("play-hint");
       if (hintEl && this.stateManager.current?.name === STATES.PLAYING) {
         if (level.isTutorial) {
           const door = this.scene.door;
           const tp0 = this.scene.thermopiles ? this.scene.thermopiles.arrays[0] : null;
+          const aimLocked = Boolean(this.scene.embers && this.scene.embers.tutorialAimLocked);
           if (door && door.unlocked) {
             hintEl.innerHTML =
-              '<strong>Step 3/3:</strong> Door unlocked! Walk inside the glowing <strong>EXIT</strong> doorway to complete the tutorial!';
+              '<strong>Step 4/4:</strong> Door unlocked! Follow the cyan floor arrows into the glowing <strong>EXIT</strong> doorway!';
           } else if (tp0 && tp0.charge >= 50) {
             hintEl.innerHTML =
-              '<strong>Step 2/3:</strong> Rebound hit! Activate the ember once more to reach <strong>100% FULL</strong> (direct hits are rejected).';
+              '<strong>Step 3/4:</strong> Great indirect bounce! Trigger the ember once more for <strong>100% FULL</strong> (direct hits are rejected).';
+          } else if (!aimLocked) {
+            hintEl.innerHTML =
+              '<strong>Step 1/4:</strong> Rotate the <strong>Bumper Wall</strong> (<kbd>Q</kbd>/<kbd>E</kbd> or drag) until the bounce ray turns <strong>cyan</strong>!';
           } else {
             hintEl.innerHTML =
-              '<strong>Step 1/3:</strong> Move (<kbd>A</kbd>/<kbd>D</kbd>), aim bumper (<kbd>Q</kbd>/<kbd>E</kbd> or drag), and hit the ember (<kbd>F</kbd>/click/touch)!';
+              '<strong>Step 2/4:</strong> Aim locked! Explore left (<kbd>A</kbd>/<kbd>D</kbd> + <kbd>Space</kbd>) &amp; touch/<kbd>F</kbd>/click the glowing <strong>Ember</strong>!';
           }
         } else {
           hintEl.innerHTML =

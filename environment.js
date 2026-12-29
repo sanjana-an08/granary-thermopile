@@ -111,6 +111,13 @@
     U: ["101", "101", "101", "101", "111"],
     V: ["101", "101", "101", "101", "010"],
     W: ["101", "101", "111", "111", "101"],
+    Q: ["111", "101", "101", "111", "001"],
+    K: ["101", "110", "100", "110", "101"],
+    X: ["101", "101", "010", "101", "101"],
+    Z: ["111", "001", "010", "100", "111"],
+    "!": ["010", "010", "010", "000", "010"],
+    "/": ["001", "001", "010", "100", "100"],
+    ".": ["000", "000", "000", "000", "010"],
     "°": ["010", "101", "010", "000", "000"],
     ":": ["000", "010", "000", "010", "000"],
     "%": ["101", "001", "010", "100", "101"],
@@ -312,6 +319,7 @@
       this.enableAtmosphere = options.enableAtmosphere !== false;
       this.disableMovingMachinery = false; // true in controlled tutorial level (no moving auger/conveyor!)
       this.capHeatBelowOverheat = false; // true in tutorial so learners can explore calmly
+      this.isTutorial = false;
 
       // Animation & gameplay state
       this.time = 0;
@@ -687,7 +695,7 @@
         h: 4,
       });
 
-      // 5. Stepping platforms so every terrace is a smooth ≤32px jump
+      // 5. Stepping platforms so every terrace is a smooth ≤30px jump
       // Left steel step platform between floor & mid-left deck
       const leftStepX = Math.max(w.wallW + 2, w.towerX - 18);
       list.push({
@@ -695,7 +703,18 @@
         label: "Left Step Deck",
         x: leftStepX,
         y: gY - 28,
-        w: 26,
+        w: 32,
+        h: 4,
+      });
+
+      // Center courtyard hop platform making ground -> silo gallery exploration effortless
+      const midStepX = w.clusterX + Math.floor(w.clusterW * 0.5) - 18;
+      list.push({
+        kind: "oneway",
+        label: "Courtyard Step",
+        x: midStepX,
+        y: gY - 28,
+        w: 36,
         h: 4,
       });
 
@@ -730,6 +749,17 @@
         x: upStart,
         y: w.upperDeckY,
         w: Math.max(20, upEnd - upStart),
+        h: 4,
+      });
+
+      // Right yard access platform linking boiler side smoothly toward the grain stack
+      const rightStepX = Math.max(w.wallW, w.machineX - 24);
+      list.push({
+        kind: "oneway",
+        label: "East Access Step",
+        x: rightStepX,
+        y: gY - 26,
+        w: 24,
         h: 4,
       });
 
@@ -772,6 +802,8 @@
       w.grainFloor2W = grainFloor2W;
       w.siloGalleryY = siloGalleryY;
       w.leftStepX = leftStepX;
+      w.midStepX = midStepX;
+      w.rightStepX = rightStepX;
 
       this.colliders = list;
     }
@@ -1264,6 +1296,11 @@
       // 13.8. Moving energy pulses, glowing pixel trails, burst particles & "+KJ" popups
       if (this.embers) {
         this.embers.renderPulsesAndEffects(ctx);
+      }
+
+      // 13.9. Diegetic in-world pixel signposts & pathway chevrons during tutorial level
+      if (this.isTutorial && interactive) {
+        this._drawTutorialGuides(ctx);
       }
 
       // Optional collision wireframe overlay (shown when Diagnostics F3 is active)
@@ -1897,10 +1934,24 @@
       // Headhouse crosswalk bridge linking mid-left deck across tower front to mid-right deck
       this._drawCatwalkDeck(ctx, w.towerX + 4, w.midDeckY, Math.max(20, w.clusterX - w.towerX + 4), true);
 
-      // Left step platform (28px above floor so jumping onto terraces is effortless)
-      this._drawCatwalkDeck(ctx, w.leftStepX, w.groundY - 28, 26, false);
+      // Left step platform (28px above floor — simple climbing pathway!)
+      this._drawCatwalkDeck(ctx, w.leftStepX, w.groundY - 28, 32, false);
       pxRect(ctx, w.leftStepX + 2, w.groundY - 24, 2, 24, PAL.iron1);
-      pxRect(ctx, w.leftStepX + 22, w.groundY - 24, 2, 24, PAL.iron1);
+      pxRect(ctx, w.leftStepX + 28, w.groundY - 24, 2, 24, PAL.iron1);
+
+      // Center courtyard hop platform bridging ground to mid-right gallery
+      if (w.midStepX !== undefined) {
+        this._drawCatwalkDeck(ctx, w.midStepX, w.groundY - 28, 36, false);
+        pxRect(ctx, w.midStepX + 2, w.groundY - 24, 2, 24, PAL.iron1);
+        pxRect(ctx, w.midStepX + 32, w.groundY - 24, 2, 24, PAL.iron1);
+      }
+
+      // East access step platform linking boiler side smoothly toward grain stack
+      if (w.rightStepX !== undefined) {
+        this._drawCatwalkDeck(ctx, w.rightStepX, w.groundY - 26, 24, false);
+        pxRect(ctx, w.rightStepX + 2, w.groundY - 22, 2, 22, PAL.iron1);
+        pxRect(ctx, w.rightStepX + 20, w.groundY - 22, 2, 22, PAL.iron1);
+      }
 
       // Mid terrace platform running left-to-right across the complex
       const midLeftStart = Math.max(w.wallW, w.towerX - 56);
@@ -2157,6 +2208,71 @@
 
       drawWall(0, true);
       drawWall(w.W - wallW, false);
+    }
+
+    // Crisp diegetic pixel signposts & floor chevrons teaching exploration + bumper redirection
+    _drawTutorialGuides(ctx) {
+      const ember = this.embers && this.embers.nodes[0];
+      const bumper = this.thermopiles && this.thermopiles.bumpers[0];
+      const arr = this.thermopiles && this.thermopiles.arrays[0];
+      const door = this.door;
+      const aimLocked = Boolean(this.embers && this.embers.tutorialAimLocked);
+      const bob = Math.round(Math.sin(this.time * 4) * 1.4);
+
+      const drawBadge = (cx, cy, label, accentCol, bgCol = "rgba(16, 15, 18, 0.88)") => {
+        const bw = label.length * 4 + 6;
+        const bx = Math.round(cx - bw * 0.5);
+        const by = Math.round(cy);
+        pxRect(ctx, bx, by, bw, 9, bgCol);
+        pxRect(ctx, bx, by, bw, 1, accentCol);
+        pxText(ctx, label, cx, by + 2, accentCol, "center");
+      };
+
+      // 1. Guiding amber chevron dots along ground floor toward either the Ember OR the open Exit Door
+      if (door && door.unlocked) {
+        for (let i = 0; i < 4; i += 1) {
+          const t = ((this.time * 1.2 + i * 0.25) % 1);
+          const gx = Math.round(lerp(this.world.clusterX + 36, door.x + 16, t));
+          pxRect(ctx, gx, this.world.groundY - 4, 2, 2, PAL.cool1);
+        }
+        drawBadge(door.x, door.y - door.height - 28 + bob, "ENTER!", PAL.cool1);
+      } else if (ember && arr && arr.charge < 100) {
+        // Soft floor dots pointing leftward from spawn toward Left Step Platform
+        if (arr.charge === 0 && this.explorer && this.explorer.x > ember.x + 20) {
+          for (let i = 0; i < 4; i += 1) {
+            const t = ((this.time * 0.9 + i * 0.25) % 1);
+            const gx = Math.round(lerp(this.world.clusterX + 24, ember.x + 12, t));
+            pxRect(ctx, gx, this.world.groundY - 4, 2, 2, PAL.gold4);
+          }
+        }
+
+        // Badge over the Cooling Ember (tucked cleanly between core & catwalk above)
+        drawBadge(ember.x, ember.y - 26 + bob, ember.ready ? "1.EMBER" : "WAIT", PAL.orange4);
+        if (ember.ready) {
+          pxDot(ctx, ember.x, ember.y - 16 + bob, PAL.gold4);
+          pxRect(ctx, ember.x - 1, ember.y - 17 + bob, 3, 1, PAL.gold4);
+        }
+
+        // Badge beside the single rotatable Bumper Wall
+        if (bumper) {
+          drawBadge(
+            bumper.cx,
+            bumper.cy - 24,
+            aimLocked ? "AIM OK!" : "2.Q/E",
+            aimLocked ? PAL.cool1 : PAL.gold4
+          );
+        }
+
+        // Badge pointing at the single Thermopile Array
+        if (arr.state !== "FULL") {
+          drawBadge(
+            arr.x,
+            arr.y - 26,
+            arr.charge > 0 ? "3.AGAIN" : "3.CHARGE",
+            arr.charge > 0 ? PAL.cool1 : PAL.gold3
+          );
+        }
+      }
     }
 
     _drawCollidersDebug(ctx) {

@@ -133,6 +133,7 @@
       this.popups = [];
       this.time = 0;
       this.hoveredNodeId = -1;
+      this.tutorialAimLocked = false;
       this.config = {
         energyPerPulseKJ: 12,
         chargePerPulse: 25,
@@ -736,11 +737,13 @@
     // Draw live multi-bounce preview rays reflecting off rotated bumper walls
     renderConduits(ctx, thermopiles, world) {
       ctx.save();
+      let anyLocked = false;
       for (const n of this.nodes) {
         if (!n.ready && !n.nearPlayer && n.id !== this.hoveredNodeId) continue;
         const pts = this._tracePreview(n, thermopiles, world);
         const isFocus = n.nearPlayer || n.id === this.hoveredNodeId || (thermopiles && thermopiles.draggingBumperIndex !== -1);
         const endsOnArray = Boolean(pts[pts.length - 1] && pts[pts.length - 1].hit);
+        if (endsOnArray) anyLocked = true;
 
         ctx.strokeStyle = endsOnArray
           ? isFocus ? "rgba(143, 209, 200, 0.75)" : "rgba(255, 218, 99, 0.34)"
@@ -760,6 +763,7 @@
           pxDot(ctx, pts[i].x, pts[i].y, EMBER_PAL.goldBright);
         }
       }
+      this.tutorialAimLocked = anyLocked;
       ctx.restore();
     }
 
