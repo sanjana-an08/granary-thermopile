@@ -1331,7 +1331,32 @@
           : `${energy} kJ · ${load}% Load`;
       }
 
-      // Live progressive 4-step guidance inside the controlled tutorial level
+      // Live progressive checklist & 4-step guidance inside the controlled tutorial level
+      const checklist = document.getElementById("tutorial-checklist");
+      if (checklist) {
+        const showChecklist =
+          level.isTutorial && this.stateManager.current?.name === STATES.PLAYING;
+        checklist.hidden = !showChecklist;
+        if (showChecklist) {
+          const tpSys = this.scene.thermopiles;
+          const tp0 = tpSys ? tpSys.arrays[0] : null;
+          const door = this.scene.door;
+          const aimLocked = Boolean(this.scene.embers && this.scene.embers.tutorialAimLocked);
+
+          const mark = (id, done, text) => {
+            const chip = document.getElementById(id);
+            if (!chip) return;
+            chip.classList.toggle("is-done", done);
+            chip.innerHTML = `${done ? "✓" : "○"} ${text}`;
+          };
+
+          mark("tut-chip-array", Boolean(tpSys && tpSys.arrayAdjustedOnce), 'Tilt Array <kbd>[</kbd>/<kbd>]</kbd>');
+          mark("tut-chip-bumper", aimLocked || Boolean(tp0 && tp0.charge > 0), 'Aim Bumper <kbd>Q</kbd>/<kbd>E</kbd>');
+          mark("tut-chip-bounce", Boolean(tp0 && tp0.charge >= 100), "Bounce Charge");
+          mark("tut-chip-exit", Boolean(door && door.unlocked), "Enter EXIT");
+        }
+      }
+
       const hintEl = document.getElementById("play-hint");
       if (hintEl && this.stateManager.current?.name === STATES.PLAYING) {
         if (level.isTutorial) {
@@ -1618,6 +1643,11 @@
 
       const playHint = document.getElementById("play-hint");
       if (playHint) playHint.hidden = stateName !== STATES.PLAYING;
+
+      const checklist = document.getElementById("tutorial-checklist");
+      if (checklist && stateName !== STATES.PLAYING) {
+        checklist.hidden = true;
+      }
     }
 
     _renderDiagnostics(ctx) {

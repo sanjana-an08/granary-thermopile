@@ -127,6 +127,8 @@
       this.tutorialMode = false; // true = 1 thermopile + 1 bumper wall
       this.activeArrayIndices = null; // null = all arrays active
       this.activeBumperCount = null; // null = all bumpers active
+      this.arrayAdjustedOnce = false; // milestone for tutorial checklist
+      this.bumperAdjustedOnce = false;
       this.reset();
     }
 
@@ -163,9 +165,12 @@
         state: "INACTIVE", // INACTIVE | CHARGING | FULL
         flash: 0,
         rejectFlash: 0,
+        adjustFlash: 0,
         pulsePhase: idx * 1.1,
       }));
       this.bumperAngles = this.tutorialMode ? [-12, 8, -28, 36] : [-8, 8, -28, 36];
+      this.arrayAdjustedOnce = false;
+      this.bumperAdjustedOnce = false;
       this.bumpers = [];
       this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
       this.selectedBumperIndex = 0;
@@ -295,7 +300,9 @@
     adjustBumperAngle(idx, deltaDeg) {
       const b = this.bumpers[idx];
       if (!b) return;
-      const next = clamp(Math.round((this.bumperAngles[idx] ?? b.angleDeg) + deltaDeg), this.minBumperAngleDeg, this.maxBumperAngleDeg);
+      const prev = this.bumperAngles[idx] ?? b.angleDeg;
+      const next = clamp(Math.round(prev + deltaDeg), this.minBumperAngleDeg, this.maxBumperAngleDeg);
+      if (next !== prev) this.bumperAdjustedOnce = true;
       this.bumperAngles[idx] = next;
       b.angleDeg = next;
       this._recomputeBumperGeometry(b);
@@ -309,10 +316,10 @@
       const dy = by - b.cy;
       if (Math.hypot(dx, dy) < 4) return;
       let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-      // Fold left-hemisphere angles smoothly into [-90, +90] so dragging either end works intuitively!
       if (deg > 90) deg -= 180;
       if (deg < -90) deg += 180;
       const clamped = clamp(Math.round(deg), this.minBumperAngleDeg, this.maxBumperAngleDeg);
+      if (clamped !== b.angleDeg) this.bumperAdjustedOnce = true;
       this.bumperAngles[idx] = clamped;
       b.angleDeg = clamped;
       this._recomputeBumperGeometry(b);
@@ -357,7 +364,12 @@
     adjustAngle(idx, deltaDeg) {
       const a = this.arrays[idx];
       if (!a) return;
+      const prev = a.angleDeg;
       a.angleDeg = clamp(Math.round(a.angleDeg + deltaDeg), this.minAngleDeg, this.maxAngleDeg);
+      if (a.angleDeg !== prev) {
+        a.adjustFlash = 1;
+        this.arrayAdjustedOnce = true;
+      }
     }
 
     aimAtPoint(idx, bx, by) {
@@ -365,9 +377,13 @@
       if (!a) return;
       const dx = bx - a.x;
       const dy = by - a.y;
-      // Angle relative to straight UP (-PI/2), tilted left/right cleanly
       const rawDeg = (Math.atan2(dx, -dy) * 180) / Math.PI;
-      a.angleDeg = clamp(Math.round(rawDeg), this.minAngleDeg, this.maxAngleDeg);
+      const next = clamp(Math.round(rawDeg), this.minAngleDeg, this.maxAngleDeg);
+      if (next !== a.angleDeg) {
+        a.adjustFlash = 1;
+        this.arrayAdjustedOnce = true;
+      }
+      a.angleDeg = next;
     }
 
     hitTest(bx, by) {
@@ -445,6 +461,7 @@
         a.pulsePhase += dt * (a.state === "FULL" ? 5.2 : a.state === "CHARGING" ? 3.5 : 1.5);
         a.flash = Math.max(0, a.flash - dt * 3.0);
         a.rejectFlash = Math.max(0, a.rejectFlash - dt * 3.2);
+        a.adjustFlash = Math.max(0, (a.adjustFlash || 0) - dt * 3.5);
       }
       for (const b of this.bumpers) {
         b.flash = Math.max(0, b.flash - dt * 3.5);
@@ -545,25 +562,47 @@
       }
     }
 
-    renderArrays(ctx, interactive = false) {
+    renderArrays(ctx, interactive = false, aimLocked = false) {
       for (const a of this.arrays) {
         if (!this.isArrayActive(a.index)) continue;
         const isSelected = interactive && a.index === this.selectedIndex;
         const isHovered = interactive && a.index === this.hoveredIndex;
         const pct = Math.round(a.charge);
 
-        // Aiming normal sightline when selected/hovered so players line up indirect bank shots
+        // Protractor arc + aiming normal sightline when selected/hovered so adjustment feels tactile!
         if (isSelected || isHovered) {
-          const { nx, ny } = this.getArrayNormal(a.index);
           ctx.save();
-          ctx.strokeStyle = "rgba(255, 218, 99, 0.42)";
+          ctx.strokeStyle = "rgba(255, 218, 99, 0.25)";
           ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, 16, -Math.PI * 0.82, -Math.PI * 0.18);
+          ctx.stroke();
+
+          const { nx, ny } = this.getArrayNormal(a.index);
+          ctx.strokeStyle = aimLocked ? "rgba(143, 209, 200, 0.65)" : "rgba(255, 218, 99, 0.44)";
           ctx.setLineDash([2, 3]);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
-          ctx.lineTo(a.x + nx * 44, a.y + ny * 44);
+          ctx.lineTo(a.x + nx * 40, a.y + ny * 40);
           ctx.stroke();
           ctx.restore();
+        }
+
+        // Tactile golden ring flash when player tilts/adjusts the array
+        if (a.adjustFlash > 0) {
+          ctx.save();
+          ctx.globalAlpha = a.adjustFlash * 0.6;
+          ctx.strokeStyle = TP_PAL.goldCore;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, 14 + (1 - a.adjustFlash) * 5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Cyan lock-on ring when predicted indirect bounce ray hits this array!
+        if (interactive && aimLocked && a.state !== "FULL") {
+          pxGlow(ctx, a.x, a.y, 16, TP_PAL.fullGlow, 0.24 + Math.sin(this.time * 6) * 0.06);
         }
 
         // Glow aura matching state (INACTIVE / CHARGING / FULL)

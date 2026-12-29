@@ -565,6 +565,15 @@
         color: bounces >= 3 ? EMBER_PAL.coreWhite : bounces >= 2 ? EMBER_PAL.coolTint : EMBER_PAL.goldBright,
       });
 
+      this.popups.push({
+        text: `${bounces}X!`,
+        x,
+        y: y - 9,
+        life: 0,
+        maxLife: 0.65,
+        color: bounces >= 3 ? EMBER_PAL.coreWhite : bounces >= 2 ? EMBER_PAL.coolTint : EMBER_PAL.goldBright,
+      });
+
       // Directional spark fan sprayed off the bumper normal
       const baseAngle = Math.atan2(ny, nx);
       for (let i = 0; i < 12; i += 1) {

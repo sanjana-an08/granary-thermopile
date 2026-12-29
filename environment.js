@@ -1256,7 +1256,11 @@
 
       // 8.5. Adjustable Silo-Chute Thermopile Arrays (INACTIVE / CHARGING / FULL + %)
       if (this.thermopiles) {
-        this.thermopiles.renderArrays(ctx, interactive);
+        this.thermopiles.renderArrays(
+          ctx,
+          interactive,
+          Boolean(this.embers && this.embers.tutorialAimLocked)
+        );
       }
 
       // 9. Angled gravity chutes with cascading golden grain streams

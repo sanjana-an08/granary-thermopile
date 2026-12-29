@@ -156,7 +156,7 @@
             <span><kbd>Tab</kbd>+<kbd>Q</kbd>/<kbd>E</kbd> / Drag Bumper</span>
             <span><kbd>F</kbd> / Click Ember</span>
             <span><kbd>[</kbd>/<kbd>]</kbd> Array Tilt</span>
-            <span><kbd>F3</kbd> Diag</span>
+            <span><kbd>Shift</kbd>+Click Test Reject</span>
           </div>
 
           <div class="action-row">
@@ -302,6 +302,19 @@
           </div>
         </div>
       </section>
+
+      <!-- Compact live tutorial checklist (visible only on Tutorial level) -->
+      <aside class="tutorial-checklist" id="tutorial-checklist" aria-label="Tutorial objectives" hidden>
+        <div class="tut-items">
+          <span class="tut-chip" id="tut-chip-array">○ Tilt Array <kbd>[</kbd>/<kbd>]</kbd></span>
+          <span class="tut-chip" id="tut-chip-bumper">○ Aim Bumper <kbd>Q</kbd>/<kbd>E</kbd></span>
+          <span class="tut-chip" id="tut-chip-bounce">○ Bounce Charge</span>
+          <span class="tut-chip" id="tut-chip-exit">○ Enter EXIT</span>
+        </div>
+        <div class="tut-legend">
+          <span class="leg-reject">Direct = Rejected</span> · <span class="leg-valid">Rebound = Valid Charge</span>
+        </div>
+      </aside>
 
       <!-- Active play bottom hint -->
       <footer class="play-hint" id="play-hint" hidden>

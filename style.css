@@ -1109,6 +1109,73 @@ body {
   color: var(--ink-dim);
 }
 
+/* --------------------------------------------------------------------------
+   Compact Tutorial Objective Checklist Card (Level 1 only)
+   -------------------------------------------------------------------------- */
+.tutorial-checklist {
+  position: absolute;
+  top: 50px;
+  right: 16px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: rgba(18, 16, 18, 0.82);
+  border: 1px solid rgba(242, 190, 65, 0.34);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  max-width: min(360px, calc(100% - 32px));
+  transition: opacity 200ms ease;
+}
+
+.tutorial-checklist[hidden] {
+  display: none;
+}
+
+.app-shell.ui-hidden .tutorial-checklist {
+  opacity: 0;
+}
+
+.tut-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tut-chip {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--ink-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(42, 36, 34, 0.72);
+  border: 1px solid rgba(242, 190, 65, 0.22);
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.tut-chip.is-done {
+  color: #dcfff9;
+  background: rgba(83, 145, 139, 0.34);
+  border-color: rgba(143, 209, 200, 0.72);
+}
+
+.tut-legend {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--ink-dim);
+  text-align: right;
+}
+
+.leg-reject {
+  color: #f07b5c;
+}
+
+.leg-valid {
+  color: #8fd1c8;
+}
+
 .play-hint {
   position: absolute;
   bottom: 12px;
