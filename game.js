@@ -44,8 +44,20 @@
       name: "Headhouse Intake",
       difficulty: "Standard",
       targetEnergyKJ: 60,
-      heatRateMultiplier: 1.0,
-      description: "Stabilize the primary grain bins and harvest 60 kJ before any chamber overheats.",
+      heatRateMultiplier: 0.9,
+      description: "Activate 4 glowing cooling embers across platforms to deliver 60 kJ into the silos.",
+      embers: {
+        energyPerPulseKJ: 12,
+        coolingAmount: 16,
+        cooldownSeconds: 3.2,
+        pulseSpeed: 1.4,
+        nodes: [
+          { anchor: "left_step", targetSilo: 0 },
+          { anchor: "mid_left", targetSilo: 1 },
+          { anchor: "silo_gallery", offsetX: 16, targetSilo: 2 },
+          { anchor: "grain_floor", targetSilo: 3 },
+        ],
+      },
       thumb: `
         <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
           <rect width="160" height="90" fill="#2b1e21"/>
@@ -72,8 +84,22 @@
       name: "Ember Foundry",
       difficulty: "Intense",
       targetEnergyKJ: 120,
-      heatRateMultiplier: 1.45,
-      description: "High-output furnace run. Vent rapidly to harvest 120 kJ under surging thermal load.",
+      heatRateMultiplier: 1.32,
+      description: "High-output shift! Chain 6 cooling embers across upper decks and chute for 120 kJ.",
+      embers: {
+        energyPerPulseKJ: 15,
+        coolingAmount: 20,
+        cooldownSeconds: 2.5,
+        pulseSpeed: 1.68,
+        nodes: [
+          { anchor: "furnace", targetSilo: 0 },
+          { anchor: "headhouse_bridge", targetSilo: 0 },
+          { anchor: "mid_right", offsetX: -12, targetSilo: 1 },
+          { anchor: "upper_catwalk", offsetX: 10, targetSilo: 2 },
+          { anchor: "grain_crest", targetSilo: 3 },
+          { anchor: "boiler", targetSilo: 3 },
+        ],
+      },
       thumb: `
         <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
           <rect width="160" height="90" fill="#1c1215"/>
@@ -254,6 +280,11 @@
         this._noiseBurst(ctx, 0.18, 0.075, now);
       } else if (kind === "jump") {
         this._tone(ctx, 210, 410, 0.09, "triangle", 0.055, now);
+      } else if (kind === "pulse") {
+        this._tone(ctx, 330, 660, 0.14, "sine", 0.075, now);
+        this._tone(ctx, 520, 880, 0.09, "triangle", 0.045, now + 0.03);
+      } else if (kind === "arrive") {
+        this._tone(ctx, 587, 880, 0.11, "triangle", 0.06, now);
       } else if (kind === "unlock") {
         this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
         this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
@@ -681,10 +712,12 @@
 
     enter(params = {}) {
       this.game.pendingJumpPress = false;
+      this.game.pendingInteractPress = false;
       this.game.canvas.focus({ preventScroll: true });
       if (params.reset) {
         const level = this.game.getActiveLevel();
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
+        this.game.scene.configureEmbers(level.embers);
         this.game.scene.resetSilos();
       }
       this.game.updateTelemetryHUD();
@@ -701,6 +734,12 @@
       );
       if (result.didJump) {
         this.game.sfx.play("jump");
+      }
+      if (result.activatedEmbers > 0) {
+        this.game.sfx.play("pulse");
+      }
+      if (result.pulseArrivals > 0) {
+        this.game.sfx.play("arrive");
       }
       this.game.updateTelemetryHUD();
 
@@ -743,10 +782,19 @@
     }
 
     onPointerMove(point) {
-      this.game.scene.hoveredSiloIndex = this.game.scene.hitTest(point);
+      const emberIdx = this.game.scene.hitTestEmber(point);
+      if (this.game.scene.embers) {
+        this.game.scene.embers.hoveredNodeId = emberIdx;
+      }
+      this.game.scene.hoveredSiloIndex = emberIdx === -1 ? this.game.scene.hitTest(point) : -1;
     }
 
     onPointerDown(point) {
+      const emberIdx = this.game.scene.hitTestEmber(point);
+      if (emberIdx !== -1 && this.game.scene.activateEmber(emberIdx)) {
+        this.game.sfx.play("pulse");
+        return;
+      }
       const index = this.game.scene.hitTest(point);
       this.game.scene.hoveredSiloIndex = index;
       if (index !== -1 && this.game.scene.ventSilo(index)) {
@@ -896,6 +944,10 @@
       this.uiHidden = false;
       this.resetArmedTimer = null;
       this.pendingJumpPress = false;
+      this.pendingInteractPress = false;
+
+      // Seed Level 1 cooling embers so the menu screen glows immediately!
+      this.scene.configureEmbers(LEVELS[0].embers);
 
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -1129,13 +1181,16 @@
     consumePlayerInput() {
       const keys = this.input.keysDown;
       const jumpPressed = this.pendingJumpPress;
+      const interactPressed = this.pendingInteractPress;
       this.pendingJumpPress = false;
+      this.pendingInteractPress = false;
       return {
         left: keys.has("KeyA") || keys.has("ArrowLeft"),
         right: keys.has("KeyD") || keys.has("ArrowRight"),
         down: keys.has("KeyS") || keys.has("ArrowDown"),
         jumpHeld: keys.has("Space") || keys.has("KeyW") || keys.has("ArrowUp"),
         jumpPressed,
+        interactPressed,
       };
     }
 
@@ -1159,6 +1214,9 @@
         (event.code === "Space" || event.code === "KeyW" || event.code === "ArrowUp")
       ) {
         this.pendingJumpPress = true;
+      }
+      if (!repeat && this.stateManager.current?.name === STATES.PLAYING && event.code === "KeyE") {
+        this.pendingInteractPress = true;
       }
       this.stateManager.current?.onKeyDown(event, repeat);
     }
@@ -1340,13 +1398,17 @@
       const playerLine = exp
         ? `PLAYER  : ${Math.round(exp.x)},${Math.round(exp.y)} [${exp.animState}/${exp.onPlatformKind}]`
         : `PLAYER  : NONE`;
+      const embSys = this.scene.embers;
+      const readyCount = embSys ? embSys.nodes.filter((n) => n.ready).length : 0;
+      const totalEmbers = embSys ? embSys.nodes.length : 0;
+      const pulseCount = embSys ? embSys.pulses.length : 0;
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
+        `EMBERS  : ${readyCount}/${totalEmbers} ready · ${pulseCount} pulses`,
         `SOLIDS  : ${this.scene.colliders.length} colliders (hitboxes ON)`,
         `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
-        `PIXEL   : ${this.scene.bufW}x${this.scene.bufH} @ ${this.scene.scale.toFixed(2)}x`,
       ];
 
       ctx.save();

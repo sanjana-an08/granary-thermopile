@@ -135,28 +135,28 @@
           <div class="instructions-grid">
             <article class="info-card">
               <span class="info-step">01</span>
-              <h3>Harvest Heat</h3>
-              <p>Warm grain chambers generate thermoelectric watts automatically as silo temperatures rise.</p>
+              <h3>Activate Cooling Embers</h3>
+              <p>Jump across platforms, grain floors, and the chute to touch glowing orange embers (or press <kbd>E</kbd> / click them).</p>
             </article>
             <article class="info-card">
               <span class="info-step">02</span>
-              <h3>Vent Safely</h3>
-              <p>Click or tap any silo (or press <kbd>1</kbd>–<kbd>4</kbd>) to release a cooling steam burst before it hits 100% load.</p>
+              <h3>Guide Energy Pulses</h3>
+              <p>Each ember fires a glowing energy pulse along the conduits to cool a silo and harvest target kJ energy.</p>
             </article>
             <article class="info-card">
               <span class="info-step">03</span>
               <h3>Complete &amp; Unlock</h3>
-              <p>Reach the target kJ energy goal before thermal shutdown to complete the level and unlock the next sector.</p>
+              <p>Reach the target energy before any silo hits 100% load to clear the level and unlock the next sector.</p>
             </article>
           </div>
 
           <div class="controls-strip">
             <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move</span>
             <span><kbd>Space</kbd> Jump</span>
-            <span><kbd>S</kbd>/<kbd>↓</kbd> Drop Platform</span>
-            <span><kbd>1</kbd>–<kbd>4</kbd> Vent Silos</span>
-            <span><kbd>P</kbd> / <kbd>Esc</kbd> Pause</span>
-            <span><kbd>F3</kbd> Hitboxes &amp; Diag</span>
+            <span><kbd>S</kbd>/<kbd>↓</kbd> Drop</span>
+            <span><kbd>E</kbd> / Click Ember</span>
+            <span><kbd>1</kbd>–<kbd>4</kbd> Vent</span>
+            <span><kbd>F3</kbd> Hitboxes</span>
           </div>
 
           <div class="action-row">
@@ -305,13 +305,14 @@
 
       <!-- Active play bottom hint -->
       <footer class="play-hint" id="play-hint" hidden>
-        <kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Move · <kbd>Space</kbd> Jump · <kbd>S</kbd>/<kbd>↓</kbd> Drop · Click Silos or <kbd>1</kbd>–<kbd>4</kbd> Vent · <kbd>F3</kbd> Hitboxes
+        <kbd>A</kbd>/<kbd>D</kbd> Move · <kbd>Space</kbd> Jump · Touch / <kbd>E</kbd> / Click Glowing Embers · <kbd>1</kbd>–<kbd>4</kbd> Vent · <kbd>F3</kbd> Hitboxes
       </footer>
     </div>
   </main>
 
   <script src="environment.js" defer></script>
   <script src="explorer.js" defer></script>
+  <script src="embers.js" defer></script>
   <script src="game.js" defer></script>
 </body>
 </html>

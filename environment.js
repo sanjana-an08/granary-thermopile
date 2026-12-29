@@ -340,6 +340,12 @@
           ? new window.IndustrialExplorer()
           : null;
 
+      // Reusable glowing orange Cooling Ember energy source system
+      this.embers =
+        typeof window.CoolingEmberSystem === "function"
+          ? new window.CoolingEmberSystem()
+          : null;
+
       this._initAmbientLists();
       this.resetSilos();
     }
@@ -369,6 +375,24 @@
       }));
     }
 
+    configureEmbers(emberConfig) {
+      if (this.embers) {
+        this.embers.configure(emberConfig);
+        this.embers.syncLayout(this.world, this.silos, this.colliders);
+      }
+    }
+
+    hitTestEmber(canvasPoint) {
+      if (!this.embers) return -1;
+      const bx = (canvasPoint.x - this.offsetX) / this.scale;
+      const by = (canvasPoint.y - this.offsetY) / this.scale;
+      return this.embers.hitTest(bx, by);
+    }
+
+    activateEmber(id) {
+      return this.embers ? this.embers.activateNode(id) : false;
+    }
+
     resetSilos() {
       this.silos = Array.from({ length: this.siloCount }, (_, index) => ({
         index,
@@ -393,6 +417,10 @@
           Math.min(this.playBounds.maxX - 16, Math.floor(this.world.clusterX + 24))
         );
         this.explorer.resetToFloor(spawnX, this.world.groundY);
+      }
+      if (this.embers) {
+        this.embers.reset();
+        this.embers.syncLayout(this.world, this.silos, this.colliders);
       }
     }
 
@@ -817,6 +845,9 @@
         }
         this.explorer.updateAmbient(dt, this.world.groundY, this.playBounds);
       }
+      if (this.embers) {
+        this.embers.updateAmbient(dt, this.world, this.silos, this.colliders);
+      }
     }
 
     updateActive(dt, viewW, viewH, playerInput = null) {
@@ -848,7 +879,8 @@
       }
 
       this.currentWatts = totalWatts;
-      this.energyHarvestedKJ += (totalWatts * dt) / 10;
+      // Passive ambient trickle — Cooling Embers are the main energy source!
+      this.energyHarvestedKJ += (totalWatts * dt) / 36;
       this._updateAtmosphere(dt);
 
       let didJump = false;
@@ -865,7 +897,30 @@
         didJump = Boolean(res && res.didJump);
       }
 
-      return { overheated, didJump };
+      let activatedEmbers = 0;
+      let pulseArrivals = 0;
+      if (this.embers) {
+        const emberRes = this.embers.updateActive(
+          dt,
+          this.world,
+          this.silos,
+          this.colliders,
+          this.explorer,
+          Boolean(playerInput && playerInput.interactPressed)
+        );
+        activatedEmbers = emberRes.activatedCount;
+        for (const arr of emberRes.arrivals) {
+          pulseArrivals += 1;
+          this.energyHarvestedKJ += arr.energyKJ;
+          const silo = this.silos[arr.targetSilo];
+          if (silo) {
+            silo.heat = Math.max(6, silo.heat - arr.cooling);
+            silo.flash = 1;
+          }
+        }
+      }
+
+      return { overheated, didJump, activatedEmbers, pulseArrivals };
     }
 
     _spawnHeatParticle(silo, kind) {
@@ -1021,6 +1076,11 @@
       // 7. Overhead pipes, manifolds, valves & sight-glasses
       this._drawPipeNetwork(ctx);
 
+      // 7.5. Faint glowing energy conduit arcs linking Cooling Embers to silos
+      if (this.embers) {
+        this.embers.renderConduits(ctx);
+      }
+
       // 8. Hero cylindrical grain silos (with live thermopile gauges!)
       for (const silo of this.silos) {
         this._drawSilo(ctx, silo, interactive && silo.index === this.hoveredSiloIndex);
@@ -1045,9 +1105,19 @@
       // 13.2. Solid riveted boundary retaining walls framing the playable yard
       this._drawBoundaryWalls(ctx);
 
+      // 13.4. Glowing Orange Cooling Ember nodes seated on platforms & grain floors
+      if (this.embers) {
+        this.embers.renderNodes(ctx, interactive);
+      }
+
       // 13.5. Industrial Explorer character (helmet, work clothes, animations)
       if (this.explorer) {
         this.explorer.render(ctx);
+      }
+
+      // 13.8. Moving energy pulses, glowing pixel trails, burst particles & "+KJ" popups
+      if (this.embers) {
+        this.embers.renderPulsesAndEffects(ctx);
       }
 
       // Optional collision wireframe overlay (shown when Diagnostics F3 is active)
