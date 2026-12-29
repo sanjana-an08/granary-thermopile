@@ -310,6 +310,8 @@
       // Configurable runtime options (driven by level & Settings)
       this.heatRateMultiplier = options.heatRateMultiplier || 1;
       this.enableAtmosphere = options.enableAtmosphere !== false;
+      this.disableMovingMachinery = false; // true in controlled tutorial level (no moving auger/conveyor!)
+      this.capHeatBelowOverheat = false; // true in tutorial so learners can explore calmly
 
       // Animation & gameplay state
       this.time = 0;
@@ -385,6 +387,13 @@
         speed: 0.55 + hash2(i, 5) * 0.45,
         jitter: (hash2(i, 19) - 0.5) * 2.5,
       }));
+    }
+
+    configureThermopiles(tpConfig = {}) {
+      if (this.thermopiles) {
+        this.thermopiles.configure(tpConfig);
+        this.thermopiles.syncLayout(this.world, this.silos);
+      }
     }
 
     configureEmbers(emberConfig) {
@@ -935,7 +944,8 @@
         s.ventCooldown = Math.max(0, s.ventCooldown - dt);
         s.flash = Math.max(0, s.flash - dt * 3.4);
 
-        s.heat = clamp(s.heat + s.rate * rampFactor * dt, 0, this.overheatThreshold);
+        const maxAllowedHeat = this.capHeatBelowOverheat ? 62 : this.overheatThreshold;
+        s.heat = clamp(s.heat + s.rate * rampFactor * dt, 0, maxAllowedHeat);
         const watts = Math.max(0, (s.heat - 8) * 1.85);
         totalWatts += watts;
 
@@ -943,7 +953,7 @@
           this._spawnHeatParticle(s, s.heat > 72 ? "ember" : "ambient");
         }
 
-        if (s.heat >= this.overheatThreshold && !overheated) {
+        if (!this.capHeatBelowOverheat && s.heat >= this.overheatThreshold && !overheated) {
           overheated = s;
         }
       }
@@ -1790,23 +1800,22 @@
       pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 70, w.silos[0].rect.x + 2, w.silos[0].rect.y + 42, PAL.iron4, 4);
       pxLine(ctx, w.towerX + w.towerW - 2, w.towerY + 69, w.silos[0].rect.x + 2, w.silos[0].rect.y + 41, PAL.gold3, 1);
 
-      // Animated cascading golden grain stream falling onto stack peak
-      const streamBottomY = w.stackBaseY - w.stackH + 6;
-      const streamX = x1 + 1;
+      // Animated cascading golden grain stream falling onto stack peak (suppressed in tutorial!)
+      if (!this.disableMovingMachinery) {
+        const streamBottomY = w.stackBaseY - w.stackH + 6;
+        const streamX = x1 + 1;
 
-      // Dense central shimmer column
-      for (let sy = y1 + 8; sy < streamBottomY; sy += 1) {
-        const wobble = Math.round(Math.sin(sy * 0.35 - this.time * 16) * 0.6);
-        pxRect(ctx, streamX + wobble - 1, sy, 3, 1, sy % 3 === 0 ? PAL.gold4 : PAL.gold3);
+        for (let sy = y1 + 8; sy < streamBottomY; sy += 1) {
+          const wobble = Math.round(Math.sin(sy * 0.35 - this.time * 16) * 0.6);
+          pxRect(ctx, streamX + wobble - 1, sy, 3, 1, sy % 3 === 0 ? PAL.gold4 : PAL.gold3);
+        }
+        for (const g of this.chuteGrains) {
+          const gy = Math.floor(lerp(y1 + 8, streamBottomY + 2, g.t));
+          const gx = Math.floor(streamX + g.jitter * (0.4 + g.t * 1.1));
+          pxDot(ctx, gx, gy, g.t > 0.8 ? PAL.gold5 : PAL.gold4);
+        }
+        pxGlow(ctx, streamX, streamBottomY, 10, PAL.gold4, 0.25);
       }
-      // Dynamic falling grain droplets
-      for (const g of this.chuteGrains) {
-        const gy = Math.floor(lerp(y1 + 8, streamBottomY + 2, g.t));
-        const gx = Math.floor(streamX + g.jitter * (0.4 + g.t * 1.1));
-        pxDot(ctx, gx, gy, g.t > 0.8 ? PAL.gold5 : PAL.gold4);
-      }
-      // Warm splash shimmer at stack apex
-      pxGlow(ctx, streamX, streamBottomY, 10, PAL.gold4, 0.25);
     }
 
     _drawFoundationAndFurnace(ctx) {
@@ -2005,11 +2014,11 @@
         PAL.orange2
       );
 
-      // Interlocking spinning industrial gears on machinery face
-      pxGear(ctx, mx + 14, my + 28, 9, 8, this.time * 1.4, PAL.iron1, PAL.iron3, PAL.gold2);
-      pxGear(ctx, mx + 28, my + 33, 6, 6, -this.time * 2.1 + 0.4, PAL.iron1, PAL.brown4, PAL.gold3);
+      // Interlocking industrial gears (static in controlled tutorial level!)
+      const gearT = this.disableMovingMachinery ? 0 : this.time;
+      pxGear(ctx, mx + 14, my + 28, 9, 8, gearT * 1.4, PAL.iron1, PAL.iron3, PAL.gold2);
+      pxGear(ctx, mx + 28, my + 33, 6, 6, -gearT * 2.1 + 0.4, PAL.iron1, PAL.brown4, PAL.gold3);
 
-      // Also skip belt conveyor overlap into the machinery center; feed out cleanly
       // Horizontal belt conveyor carrying golden grain toward the stack
       const convX0 = w.machineX + w.machineW - 2;
       const convX1 = w.stackCenterX - Math.floor(w.stackW * 0.24);
@@ -2019,11 +2028,13 @@
         pxRect(ctx, convX0, convY, convX1 - convX0, 1, PAL.iron5);
         pxRect(ctx, convX0, convY + 4, convX1 - convX0, 1, PAL.iron0);
 
-        // Animated golden grain mounds traveling rightward on conveyor belt
-        for (let gx = 0; gx < convX1 - convX0 - 6; gx += 11) {
-          const mxPos = convX0 + ((gx + Math.floor(this.time * 24)) % (convX1 - convX0 - 4));
-          pxRect(ctx, mxPos, convY - 2, 6, 2, PAL.gold3);
-          pxRect(ctx, mxPos + 1, convY - 3, 4, 1, PAL.gold4);
+        // Moving grain mounds / auger belt omitted during calm tutorial mode
+        if (!this.disableMovingMachinery) {
+          for (let gx = 0; gx < convX1 - convX0 - 6; gx += 11) {
+            const mxPos = convX0 + ((gx + Math.floor(this.time * 24)) % (convX1 - convX0 - 4));
+            pxRect(ctx, mxPos, convY - 2, 6, 2, PAL.gold3);
+            pxRect(ctx, mxPos + 1, convY - 3, 4, 1, PAL.gold4);
+          }
         }
 
         // Conveyor support legs & end rollers

@@ -460,6 +460,7 @@
           // 3. Check Silo-Chute Thermopile Array capture (STRICT INDIRECT-ONLY RULE!)
           if (thermopiles) {
             for (const arr of thermopiles.arrays) {
+              if (!thermopiles.isArrayActive(arr.index)) continue;
               const dist = Math.hypot(p.x - arr.x, p.y - arr.y);
               if (dist <= 12) {
                 if (p.bounces >= 1) {
@@ -717,6 +718,7 @@
           if (bounces >= 1) {
             let hitArr = false;
             for (const arr of thermopiles.arrays) {
+              if (!thermopiles.isArrayActive(arr.index)) continue;
               if (Math.hypot(x - arr.x, y - arr.y) <= 12) {
                 pts.push({ x: arr.x, y: arr.y, hit: true });
                 hitArr = true;

@@ -124,7 +124,31 @@
       this.time = 0;
       this.minAngleDeg = -55;
       this.maxAngleDeg = 55;
+      this.tutorialMode = false; // true = 1 thermopile + 1 bumper wall
+      this.activeArrayIndices = null; // null = all arrays active
+      this.activeBumperCount = null; // null = all bumpers active
       this.reset();
+    }
+
+    configure(options = {}) {
+      this.tutorialMode = Boolean(options.tutorialMode);
+      this.activeArrayIndices = Array.isArray(options.activeArrayIndices)
+        ? [...options.activeArrayIndices]
+        : null;
+      this.activeBumperCount = Number.isInteger(options.activeBumperCount)
+        ? options.activeBumperCount
+        : null;
+      this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
+      this.selectedBumperIndex = 0;
+      if (this.tutorialMode) {
+        this.bumperAngles = [-12, 8, -28, 36];
+      }
+      this.reset();
+    }
+
+    isArrayActive(idx) {
+      if (!this.activeArrayIndices) return true;
+      return this.activeArrayIndices.includes(idx);
     }
 
     reset() {
@@ -134,15 +158,17 @@
         x: 0,
         y: 0,
         radius: 11,
-        angleDeg: defaultAngles[idx % defaultAngles.length],
+        angleDeg: this.tutorialMode ? 0 : defaultAngles[idx % defaultAngles.length],
         charge: 0, // 0..100
         state: "INACTIVE", // INACTIVE | CHARGING | FULL
         flash: 0,
         rejectFlash: 0,
         pulsePhase: idx * 1.1,
       }));
-      this.bumperAngles = [-8, 8, -28, 36];
+      this.bumperAngles = this.tutorialMode ? [-12, 8, -28, 36] : [-8, 8, -28, 36];
       this.bumpers = [];
+      this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
+      this.selectedBumperIndex = 0;
       this.hoveredIndex = -1;
       this.draggingIndex = -1;
       this.hoveredBumperIndex = -1;
@@ -171,14 +197,23 @@
       // Pivot-centered rotatable angled brass-and-iron Bumper Walls
       const nwLen = Math.max(30, Math.floor(midSpan * 0.24));
       const neLen = Math.max(30, Math.floor(midSpan * 0.24));
-      const defs = [
-        {
-          id: 0,
-          label: "North-West Bumper",
-          cx: Math.floor(leftBumperX + midSpan * 0.22),
-          cy: topY + 18,
-          halfLen: nwLen,
-        },
+      const fullDefs = [
+        this.tutorialMode
+          ? {
+              // Centered overhead single tutorial bumper between Left Step ember and BIN 01 thermopile
+              id: 0,
+              label: "Tutorial Bumper",
+              cx: Math.floor((world.leftStepX + 13 + (silos[0] ? silos[0].rect.x + silos[0].rect.w * 0.5 : world.clusterX + 20)) * 0.5),
+              cy: topY + 26,
+              halfLen: 42,
+            }
+          : {
+              id: 0,
+              label: "North-West Bumper",
+              cx: Math.floor(leftBumperX + midSpan * 0.22),
+              cy: topY + 18,
+              halfLen: nwLen,
+            },
         {
           id: 1,
           label: "North-East Bumper",
@@ -201,6 +236,7 @@
           halfLen: 24,
         },
       ];
+      const defs = this.activeBumperCount ? fullDefs.slice(0, this.activeBumperCount) : fullDefs;
 
       this.bumpers = defs.map((d, i) => {
         const angleDeg = clamp(
@@ -303,11 +339,17 @@
     }
 
     selectNext(dir = 1) {
+      if (this.activeArrayIndices && this.activeArrayIndices.length > 0) {
+        const pos = this.activeArrayIndices.indexOf(this.selectedIndex);
+        const nextPos = (pos + dir + this.activeArrayIndices.length) % this.activeArrayIndices.length;
+        this.selectedIndex = this.activeArrayIndices[nextPos];
+        return;
+      }
       this.selectedIndex = (this.selectedIndex + dir + this.arrays.length) % this.arrays.length;
     }
 
     selectByIndex(idx) {
-      if (idx >= 0 && idx < this.arrays.length) {
+      if (idx >= 0 && idx < this.arrays.length && this.isArrayActive(idx)) {
         this.selectedIndex = idx;
       }
     }
@@ -330,6 +372,7 @@
 
     hitTest(bx, by) {
       for (let i = 0; i < this.arrays.length; i += 1) {
+        if (!this.isArrayActive(i)) continue;
         const a = this.arrays[i];
         const dx = bx - a.x;
         const dy = by - a.y;
@@ -379,7 +422,10 @@
       let fullCount = 0;
       let chargingCount = 0;
       let totalPct = 0;
+      let activeTotal = 0;
       for (const a of this.arrays) {
+        if (!this.isArrayActive(a.index)) continue;
+        activeTotal += 1;
         totalPct += a.charge;
         if (a.state === "FULL") fullCount += 1;
         else if (a.state === "CHARGING") chargingCount += 1;
@@ -387,7 +433,8 @@
       return {
         fullCount,
         chargingCount,
-        avgPct: Math.round(totalPct / Math.max(1, this.arrays.length)),
+        activeTotal,
+        avgPct: Math.round(totalPct / Math.max(1, activeTotal)),
       };
     }
 
@@ -500,6 +547,7 @@
 
     renderArrays(ctx, interactive = false) {
       for (const a of this.arrays) {
+        if (!this.isArrayActive(a.index)) continue;
         const isSelected = interactive && a.index === this.selectedIndex;
         const isHovered = interactive && a.index === this.hoveredIndex;
         const pct = Math.round(a.charge);

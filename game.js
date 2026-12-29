@@ -35,17 +35,69 @@
     saveKey: "granary_thermopile_save_v1",
   });
 
-  // Add future levels here — only Level 1 is unlocked initially; completing a
-  // level automatically unlocks the subsequent entry.
+  // Add future levels here — only Level 1 (Tutorial) is unlocked initially;
+  // completing a level automatically unlocks the subsequent entry.
   const LEVELS = Object.freeze([
     {
       id: 1,
+      code: "TUTORIAL",
+      name: "First Spark",
+      difficulty: "Tutorial",
+      isTutorial: true,
+      disableMovingMachinery: true,
+      capHeatBelowOverheat: true,
+      targetEnergyKJ: 40,
+      heatRateMultiplier: 0.2,
+      description: "Controlled training bay: 1 ember, 1 rotatable bumper, and 1 thermopile. No moving hoppers!",
+      thermopiles: {
+        tutorialMode: true,
+        activeArrayIndices: [0],
+        activeBumperCount: 1,
+      },
+      door: {
+        anchor: "headhouse_base",
+        requiredArrays: [0],
+      },
+      embers: {
+        energyPerPulseKJ: 20,
+        chargePerPulse: 50,
+        coolingAmount: 18,
+        cooldownSeconds: 1.8,
+        pulseSpeed: 185,
+        nodes: [
+          { anchor: "left_step", targetSilo: 0 },
+        ],
+      },
+      thumb: `
+        <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+          <rect width="160" height="90" fill="#231c20"/>
+          <rect y="40" width="160" height="36" fill="#54301f"/>
+          <rect x="52" y="16" width="56" height="5" fill="#484d59"/>
+          <rect x="52" y="20" width="56" height="2" fill="#ffda63"/>
+          <rect x="28" y="56" width="10" height="10" fill="#ff6b14"/>
+          <rect x="30" y="58" width="6" height="6" fill="#ffe596"/>
+          <polyline points="33,56 78,22 114,42" fill="none" stroke="#8fd1c8" stroke-width="2" stroke-dasharray="4 4"/>
+          <rect x="100" y="42" width="28" height="6" fill="#8fd1c8"/>
+          <rect x="108" y="48" width="12" height="28" fill="#343842"/>
+          <rect y="76" width="160" height="14" fill="#18191f"/>
+        </svg>`,
+    },
+    {
+      id: 2,
       code: "SECTOR 01",
       name: "Headhouse Intake",
       difficulty: "Standard",
+      isTutorial: false,
+      disableMovingMachinery: false,
+      capHeatBelowOverheat: false,
       targetEnergyKJ: 60,
       heatRateMultiplier: 0.9,
       description: "Charge 2 thermopiles indirectly to unlock the headhouse exit door, then walk through!",
+      thermopiles: {
+        tutorialMode: false,
+        activeArrayIndices: null,
+        activeBumperCount: null,
+      },
       door: {
         anchor: "headhouse_base",
         requiredArrays: [0, 1],
@@ -84,13 +136,21 @@
         </svg>`,
     },
     {
-      id: 2,
+      id: 3,
       code: "SECTOR 02",
       name: "Ember Foundry",
       difficulty: "Intense",
+      isTutorial: false,
+      disableMovingMachinery: false,
+      capHeatBelowOverheat: false,
       targetEnergyKJ: 120,
       heatRateMultiplier: 1.32,
       description: "Charge 3 thermopiles indirectly to open the mid-left terrace exit door, then climb inside!",
+      thermopiles: {
+        tutorialMode: false,
+        activeArrayIndices: null,
+        activeBumperCount: null,
+      },
       door: {
         anchor: "mid_left",
         requiredArrays: [0, 1, 2],
@@ -740,6 +800,9 @@
       if (params.reset) {
         const level = this.game.getActiveLevel();
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
+        this.game.scene.disableMovingMachinery = Boolean(level.disableMovingMachinery);
+        this.game.scene.capHeatBelowOverheat = Boolean(level.capHeatBelowOverheat);
+        this.game.scene.configureThermopiles(level.thermopiles || {});
         this.game.scene.configureEmbers(level.embers);
         this.game.scene.configureDoor(level.door);
         this.game.scene.resetSilos();
@@ -1033,7 +1096,10 @@
       this.pendingJumpPress = false;
       this.pendingInteractPress = false;
 
-      // Seed Level 1 cooling embers & auxiliary exit door so the menu screen lives immediately!
+      // Seed Level 1 (Tutorial) cleanly so the menu screen matches the first experience!
+      this.scene.disableMovingMachinery = Boolean(LEVELS[0].disableMovingMachinery);
+      this.scene.capHeatBelowOverheat = Boolean(LEVELS[0].capHeatBelowOverheat);
+      this.scene.configureThermopiles(LEVELS[0].thermopiles || {});
       this.scene.configureEmbers(LEVELS[0].embers);
       this.scene.configureDoor(LEVELS[0].door);
 
@@ -1255,10 +1321,35 @@
       }
 
       const el = document.getElementById("hud-telemetry");
-      if (!el) return;
-      const energy = formatNumber(this.scene.energyHarvestedKJ, 0);
-      const load = Math.round(this.scene.averageLoad());
-      el.textContent = `${energy} kJ · ${load}% Load`;
+      if (el) {
+        const energy = formatNumber(this.scene.energyHarvestedKJ, 0);
+        const load = Math.round(this.scene.averageLoad());
+        el.textContent = level.isTutorial
+          ? `${energy} kJ · Training Mode`
+          : `${energy} kJ · ${load}% Load`;
+      }
+
+      // Live step-by-step guidance inside the controlled tutorial level
+      const hintEl = document.getElementById("play-hint");
+      if (hintEl && this.stateManager.current?.name === STATES.PLAYING) {
+        if (level.isTutorial) {
+          const door = this.scene.door;
+          const tp0 = this.scene.thermopiles ? this.scene.thermopiles.arrays[0] : null;
+          if (door && door.unlocked) {
+            hintEl.innerHTML =
+              '<strong>Step 3/3:</strong> Door unlocked! Walk inside the glowing <strong>EXIT</strong> doorway to complete the tutorial!';
+          } else if (tp0 && tp0.charge >= 50) {
+            hintEl.innerHTML =
+              '<strong>Step 2/3:</strong> Rebound hit! Activate the ember once more to reach <strong>100% FULL</strong> (direct hits are rejected).';
+          } else {
+            hintEl.innerHTML =
+              '<strong>Step 1/3:</strong> Move (<kbd>A</kbd>/<kbd>D</kbd>), aim bumper (<kbd>Q</kbd>/<kbd>E</kbd> or drag), and hit the ember (<kbd>F</kbd>/click/touch)!';
+          }
+        } else {
+          hintEl.innerHTML =
+            '<kbd>A</kbd>/<kbd>D</kbd> Move · <kbd>Space</kbd> Jump · <kbd>Q</kbd>/<kbd>E</kbd> or Drag Bumper · <kbd>F</kbd>/Click Ember · Enter Open <strong>EXIT</strong> Door';
+        }
+      }
     }
 
     _syncSettingsUI() {
@@ -1464,7 +1555,7 @@
           if (!resetBtn.classList.contains("is-armed")) {
             resetBtn.classList.add("is-armed");
             resetBtn.textContent = "Confirm Reset";
-            if (resetDesc) resetDesc.textContent = "Click again to re-lock Level 2 and clear saved scores.";
+            if (resetDesc) resetDesc.textContent = "Click again to re-lock Levels 2 & 3 and clear saved scores.";
             this.sfx.play("click");
             window.clearTimeout(this.resetArmedTimer);
             this.resetArmedTimer = window.setTimeout(() => {
@@ -1548,7 +1639,7 @@
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
         bumperLine,
-        `ARRAYS  : ${tpSum.fullCount}/4 FULL · ${tpSum.avgPct}% avg charge`,
+        `ARRAYS  : ${tpSum.fullCount}/${tpSum.activeTotal || 4} FULL · ${tpSum.avgPct}% avg charge`,
         doorLine,
       ];
 
