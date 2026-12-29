@@ -352,6 +352,12 @@
           ? new window.ThermopileArraySystem(this.siloCount)
           : null;
 
+      // Locked auxiliary exit door connected to required thermopiles
+      this.door =
+        typeof window.AuxiliaryDoorSystem === "function"
+          ? new window.AuxiliaryDoorSystem()
+          : null;
+
       this._initAmbientLists();
       this.resetSilos();
     }
@@ -385,6 +391,13 @@
       if (this.embers) {
         this.embers.configure(emberConfig);
         this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
+      }
+    }
+
+    configureDoor(doorConfig) {
+      if (this.door) {
+        this.door.configure(doorConfig);
+        this.door.syncLayout(this.world, this.colliders);
       }
     }
 
@@ -459,6 +472,10 @@
       if (this.embers) {
         this.embers.reset();
         this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
+      }
+      if (this.door) {
+        this.door.reset();
+        this.door.syncLayout(this.world, this.colliders);
       }
     }
 
@@ -600,6 +617,9 @@
       }
       if (this.embers) {
         this.embers.syncLayout(this.world, this.silos, this.colliders, this.thermopiles);
+      }
+      if (this.door) {
+        this.door.syncLayout(this.world, this.colliders);
       }
     }
 
@@ -895,6 +915,9 @@
       if (this.embers) {
         this.embers.updateAmbient(dt, this.world, this.silos, this.colliders, this.thermopiles);
       }
+      if (this.door) {
+        this.door.update(dt, this.world, this.colliders, this.thermopiles, null);
+      }
     }
 
     updateActive(dt, viewW, viewH, playerInput = null) {
@@ -995,7 +1018,25 @@
         }
       }
 
-      return { overheated, didJump, activatedEmbers, pulseArrivals, bounceCount, rejectedCount, becameFullCount };
+      let justUnlockedDoor = false;
+      let enteredExit = false;
+      if (this.door) {
+        const doorRes = this.door.update(dt, this.world, this.colliders, this.thermopiles, this.explorer);
+        justUnlockedDoor = doorRes.justUnlocked;
+        enteredExit = doorRes.enteredExit;
+      }
+
+      return {
+        overheated,
+        didJump,
+        activatedEmbers,
+        pulseArrivals,
+        bounceCount,
+        rejectedCount,
+        becameFullCount,
+        justUnlockedDoor,
+        enteredExit,
+      };
     }
 
     _spawnHeatParticle(silo, kind) {
@@ -1151,6 +1192,11 @@
       // 7. Overhead pipes, manifolds, valves & sight-glasses
       this._drawPipeNetwork(ctx);
 
+      // 7.3. Energy conduit lines linking required thermopiles to the auxiliary door
+      if (this.door) {
+        this.door.renderConduits(ctx, this.thermopiles);
+      }
+
       // 7.5. Live multi-bounce raycast previews (ember -> rotatable bumper -> array)
       if (this.embers) {
         this.embers.renderConduits(ctx, this.thermopiles, this.world);
@@ -1193,6 +1239,11 @@
       // 13.4. Glowing Orange Cooling Ember nodes seated on platforms & grain floors
       if (this.embers) {
         this.embers.renderNodes(ctx, interactive);
+      }
+
+      // 13.45. Locked / Opening Auxiliary Exit Door behind the explorer
+      if (this.door) {
+        this.door.render(ctx, this.thermopiles);
       }
 
       // 13.5. Industrial Explorer character (helmet, work clothes, animations)

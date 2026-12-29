@@ -45,7 +45,11 @@
       difficulty: "Standard",
       targetEnergyKJ: 60,
       heatRateMultiplier: 0.9,
-      description: "Activate 4 glowing cooling embers across platforms to deliver 60 kJ into the silos.",
+      description: "Charge 2 thermopiles indirectly to unlock the headhouse exit door, then walk through!",
+      door: {
+        anchor: "headhouse_base",
+        requiredArrays: [0, 1],
+      },
       embers: {
         energyPerPulseKJ: 12,
         chargePerPulse: 25,
@@ -86,7 +90,11 @@
       difficulty: "Intense",
       targetEnergyKJ: 120,
       heatRateMultiplier: 1.32,
-      description: "High-output shift! Chain 6 cooling embers across upper decks and chute for 120 kJ.",
+      description: "Charge 3 thermopiles indirectly to open the mid-left terrace exit door, then climb inside!",
+      door: {
+        anchor: "mid_left",
+        requiredArrays: [0, 1, 2],
+      },
       embers: {
         energyPerPulseKJ: 15,
         chargePerPulse: 20,
@@ -295,6 +303,11 @@
         this._tone(ctx, 523.25, 523.25, 0.1, "triangle", 0.07, now);
         this._tone(ctx, 659.25, 659.25, 0.12, "triangle", 0.07, now + 0.06);
         this._tone(ctx, 1046.5, 1046.5, 0.22, "sine", 0.08, now + 0.12);
+      } else if (kind === "doorOpen") {
+        this._noiseBurst(ctx, 0.28, 0.06, now);
+        this._tone(ctx, 293.66, 440, 0.16, "triangle", 0.08, now + 0.05);
+        this._tone(ctx, 440, 587.33, 0.18, "triangle", 0.08, now + 0.18);
+        this._tone(ctx, 587.33, 880, 0.34, "sine", 0.09, now + 0.32);
       } else if (kind === "unlock") {
         this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
         this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
@@ -728,6 +741,7 @@
         const level = this.game.getActiveLevel();
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
         this.game.scene.configureEmbers(level.embers);
+        this.game.scene.configureDoor(level.door);
         this.game.scene.resetSilos();
       }
       this.game.updateTelemetryHUD();
@@ -754,7 +768,9 @@
       if (result.rejectedCount > 0) {
         this.game.sfx.play("reject");
       }
-      if (result.becameFullCount > 0) {
+      if (result.justUnlockedDoor) {
+        this.game.sfx.play("doorOpen");
+      } else if (result.becameFullCount > 0) {
         this.game.sfx.play("arrayFull");
       } else if (result.pulseArrivals > 0) {
         this.game.sfx.play("arrive");
@@ -762,8 +778,8 @@
       this.game.updateTelemetryHUD();
 
       const overheated = result.overheated;
-      // Victory condition: reach level target energy before overheating!
-      if (this.game.scene.energyHarvestedKJ >= level.targetEnergyKJ) {
+      // Victory condition: enter the unlocked auxiliary exit door after charging required thermopiles!
+      if (result.enteredExit) {
         const unlockedNextId = this.game.saveStore.recordRun(
           level.id,
           this.game.scene.energyHarvestedKJ,
@@ -774,7 +790,7 @@
           victory: true,
           levelId: level.id,
           unlockedNextId,
-          reason: `${level.name} target (${level.targetEnergyKJ} kJ) achieved safely!`,
+          reason: `Auxiliary exit cleared! ${level.name} complete.`,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         });
@@ -1017,8 +1033,9 @@
       this.pendingJumpPress = false;
       this.pendingInteractPress = false;
 
-      // Seed Level 1 cooling embers so the menu screen glows immediately!
+      // Seed Level 1 cooling embers & auxiliary exit door so the menu screen lives immediately!
       this.scene.configureEmbers(LEVELS[0].embers);
+      this.scene.configureDoor(LEVELS[0].door);
 
       this.rafId = null;
       this.lastTimestamp = 0;
@@ -1227,15 +1244,21 @@
       const level = this.getActiveLevel();
       const lvlEl = document.getElementById("hud-level-badge");
       if (lvlEl) {
-        const cur = formatNumber(this.scene.energyHarvestedKJ, 0);
-        lvlEl.textContent = `LVL ${level.id} · ${cur}/${level.targetEnergyKJ} kJ`;
+        const door = this.scene.door;
+        if (door) {
+          lvlEl.textContent = door.unlocked
+            ? `LVL ${level.id} · EXIT OPEN!`
+            : `LVL ${level.id} · DOOR ${door.progress}%`;
+        } else {
+          lvlEl.textContent = `LVL ${level.id} · ${formatNumber(this.scene.energyHarvestedKJ, 0)} kJ`;
+        }
       }
 
       const el = document.getElementById("hud-telemetry");
       if (!el) return;
-      const watts = Math.round(this.scene.currentWatts);
+      const energy = formatNumber(this.scene.energyHarvestedKJ, 0);
       const load = Math.round(this.scene.averageLoad());
-      el.textContent = `${String(watts).padStart(3, "0")} W · ${load}% Load`;
+      el.textContent = `${energy} kJ · ${load}% Load`;
     }
 
     _syncSettingsUI() {
@@ -1516,13 +1539,17 @@
       const bumperLine = selB
         ? `BUMPER  : #${selB.id + 1} (${Math.round(selB.angleDeg)}°) · Q/E or Drag`
         : `BUMPER  : NONE`;
+      const door = this.scene.door;
+      const doorLine = door
+        ? `DOOR    : ${door.unlocked ? "OPEN (Enter!)" : `LOCKED ${door.progress}%`} (${door.fullCount}/${door.requiredArrays.length} req)`
+        : `DOOR    : NONE`;
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         playerLine,
         bumperLine,
         `ARRAYS  : ${tpSum.fullCount}/4 FULL · ${tpSum.avgPct}% avg charge`,
-        `EMBERS  : ${readyCount}/${totalEmbers} ready · ${pulseCount} pulses`,
+        doorLine,
       ];
 
       ctx.save();
