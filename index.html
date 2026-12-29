@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Granary Thermopile — responsive HTML5 Canvas starter with game loop and reusable state machine." />
+  <meta name="description" content="Granary Thermopile — 2D pixel-art industrial grain elevator game with level progression, responsive canvas, and reusable state machine." />
   <title>Granary Thermopile</title>
   <link rel="icon" type="image/svg+xml" href="assets/thermopile-mark.svg" />
   <link rel="stylesheet" href="style.css" />
@@ -13,11 +13,11 @@
     <div class="canvas-frame" id="canvas-frame">
       <canvas
         id="game-canvas"
-        aria-label="Granary Thermopile interactive canvas"
+        aria-label="Granary Thermopile interactive pixel-art canvas"
         tabindex="0"
       ></canvas>
 
-      <!-- Minimal top bar for live state indicators & quick controls -->
+      <!-- Minimal top HUD bar -->
       <header class="hud-bar" id="hud-bar" aria-live="polite">
         <div class="hud-brand">
           <img src="assets/thermopile-mark.svg" alt="" class="hud-icon" width="22" height="22" />
@@ -26,6 +26,7 @@
         </div>
 
         <div class="hud-actions">
+          <span class="hud-stat" id="hud-level-badge" hidden>LVL 1 · 0/60 kJ</span>
           <span class="hud-stat" id="hud-telemetry" hidden>000 W · 0% Load</span>
           <button type="button" class="icon-btn" id="btn-ui" title="Hide / Show UI overlay (H)" aria-pressed="false">
             Hide UI
@@ -39,10 +40,10 @@
         </div>
       </header>
 
-      <!-- Dynamic state overlay mounted cleanly above canvas -->
+      <!-- BOOT overlay -->
       <section class="overlay" id="overlay-boot" data-state-ui="BOOT">
         <div class="panel panel-compact">
-          <p class="eyebrow">Initializing</p>
+          <p class="eyebrow">Initializing Systems</p>
           <h1 class="panel-title">Granary Thermopile</h1>
           <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boot-progress-bar">
             <div class="progress-fill" id="boot-progress-fill"></div>
@@ -51,36 +52,236 @@
         </div>
       </section>
 
+      <!-- MAIN MENU overlay -->
       <section class="overlay overlay-menu" id="overlay-menu" data-state-ui="MENU" hidden>
-        <div class="panel panel-menu">
-          <p class="eyebrow">Thermoelectric Silo Console</p>
-          <h1 class="panel-title">Granary Thermopile</h1>
-          <div class="action-row">
-            <button type="button" class="btn btn-primary" id="btn-start">Start Session</button>
-          </div>
-          <p class="hint-line">
-            <kbd>Enter</kbd> Start &nbsp;·&nbsp; <kbd>H</kbd> View Scene &nbsp;·&nbsp; <kbd>D</kbd> Diagnostics
+        <div class="menu-stage">
+          <header class="menu-hero">
+            <div class="menu-crest">
+              <img src="assets/thermopile-mark.svg" alt="Granary Thermopile emblem" width="44" height="44" />
+            </div>
+            <p class="eyebrow">Industrial Thermoelectric Elevator</p>
+            <h1 class="game-title">
+              <span class="title-main">Granary</span>
+              <span class="title-accent">Thermopile</span>
+            </h1>
+          </header>
+
+          <nav class="menu-nav" aria-label="Main Menu">
+            <button type="button" class="menu-btn menu-btn-primary" id="btn-play" data-sfx="confirm">
+              <span class="menu-btn-marker" aria-hidden="true">◆</span>
+              <span class="menu-btn-label">Play</span>
+              <span class="menu-btn-meta" id="menu-play-meta">Level 1</span>
+            </button>
+            <button type="button" class="menu-btn" id="btn-levels" data-sfx="click">
+              <span class="menu-btn-marker" aria-hidden="true">◆</span>
+              <span class="menu-btn-label">Level Selection</span>
+              <span class="menu-btn-meta" id="menu-levels-meta">1 / 2 Unlocked</span>
+            </button>
+            <button type="button" class="menu-btn" id="btn-instructions" data-sfx="click">
+              <span class="menu-btn-marker" aria-hidden="true">◆</span>
+              <span class="menu-btn-label">Instructions</span>
+            </button>
+            <button type="button" class="menu-btn" id="btn-settings" data-sfx="click">
+              <span class="menu-btn-marker" aria-hidden="true">◆</span>
+              <span class="menu-btn-label">Settings</span>
+            </button>
+            <button type="button" class="menu-btn" id="btn-credits" data-sfx="click">
+              <span class="menu-btn-marker" aria-hidden="true">◆</span>
+              <span class="menu-btn-label">Credits</span>
+            </button>
+          </nav>
+
+          <p class="hint-line menu-hint">
+            <kbd>Enter</kbd> Play &nbsp;·&nbsp; <kbd>H</kbd> View Scene &nbsp;·&nbsp; <kbd>D</kbd> Diagnostics
           </p>
         </div>
       </section>
 
-      <section class="overlay" id="overlay-paused" data-state-ui="PAUSED" hidden>
-        <div class="panel panel-compact">
-          <p class="eyebrow">Simulation Held</p>
-          <h2 class="panel-title">Paused</h2>
-          <p class="panel-sub">Thermal flux and loop time are frozen. Canvas remains responsive.</p>
+      <!-- LEVEL SELECTION overlay -->
+      <section class="overlay overlay-screen" id="overlay-levels" data-state-ui="LEVEL_SELECT" hidden>
+        <div class="panel panel-wide">
+          <div class="screen-header">
+            <div>
+              <p class="eyebrow">Operations Sector</p>
+              <h2 class="panel-title panel-title-sm">Level Selection</h2>
+            </div>
+            <span class="unlock-counter" id="levels-unlock-counter">1 / 2 Unlocked</span>
+          </div>
+
+          <div class="level-grid" id="level-grid" role="list">
+            <!-- Level cards rendered dynamically from LEVELS config in game.js -->
+          </div>
+
+          <p class="panel-sub level-hint" id="level-select-feedback">
+            Complete each sector to unlock the next furnace shift.
+          </p>
+
           <div class="action-row">
-            <button type="button" class="btn btn-primary" id="btn-resume">Resume</button>
-            <button type="button" class="btn btn-ghost" id="btn-pause-menu">Menu</button>
+            <button type="button" class="btn btn-ghost" data-nav="MENU" data-sfx="click">Back to Menu</button>
           </div>
         </div>
       </section>
 
+      <!-- INSTRUCTIONS overlay -->
+      <section class="overlay overlay-screen" id="overlay-instructions" data-state-ui="INSTRUCTIONS" hidden>
+        <div class="panel panel-wide">
+          <div class="screen-header">
+            <div>
+              <p class="eyebrow">Operator Manual</p>
+              <h2 class="panel-title panel-title-sm">Instructions</h2>
+            </div>
+          </div>
+
+          <div class="instructions-grid">
+            <article class="info-card">
+              <span class="info-step">01</span>
+              <h3>Harvest Heat</h3>
+              <p>Warm grain chambers generate thermoelectric watts automatically as silo temperatures rise.</p>
+            </article>
+            <article class="info-card">
+              <span class="info-step">02</span>
+              <h3>Vent Safely</h3>
+              <p>Click or tap any silo (or press <kbd>1</kbd>–<kbd>4</kbd>) to release a cooling steam burst before it hits 100% load.</p>
+            </article>
+            <article class="info-card">
+              <span class="info-step">03</span>
+              <h3>Complete &amp; Unlock</h3>
+              <p>Reach the target kJ energy goal before thermal shutdown to complete the level and unlock the next sector.</p>
+            </article>
+          </div>
+
+          <div class="controls-strip">
+            <span><kbd>1</kbd>–<kbd>4</kbd> Vent Silos</span>
+            <span><kbd>P</kbd> / <kbd>Esc</kbd> Pause</span>
+            <span><kbd>G</kbd> End Cycle</span>
+            <span><kbd>H</kbd> Hide UI</span>
+            <span><kbd>D</kbd> Diagnostics</span>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-instructions-play" data-sfx="confirm">Play Now</button>
+            <button type="button" class="btn btn-ghost" data-nav="MENU" data-sfx="click">Back to Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS overlay -->
+      <section class="overlay overlay-screen" id="overlay-settings" data-state-ui="SETTINGS" hidden>
+        <div class="panel panel-medium">
+          <div class="screen-header">
+            <div>
+              <p class="eyebrow">Console Calibration</p>
+              <h2 class="panel-title panel-title-sm">Settings</h2>
+            </div>
+          </div>
+
+          <div class="settings-list">
+            <label class="setting-row" for="setting-sfx">
+              <div>
+                <span class="setting-name">UI &amp; Steam Audio</span>
+                <span class="setting-desc">Synthesized clicks, vent hiss, and unlock chime.</span>
+              </div>
+              <input type="checkbox" id="setting-sfx" class="toggle-input" checked />
+              <span class="toggle-track" aria-hidden="true"></span>
+            </label>
+
+            <label class="setting-row" for="setting-parallax">
+              <div>
+                <span class="setting-name">Depth Parallax</span>
+                <span class="setting-desc">Subtle pointer-driven shift across background layers.</span>
+              </div>
+              <input type="checkbox" id="setting-parallax" class="toggle-input" checked />
+              <span class="toggle-track" aria-hidden="true"></span>
+            </label>
+
+            <label class="setting-row" for="setting-atmosphere">
+              <div>
+                <span class="setting-name">Sun Shafts &amp; Vignette</span>
+                <span class="setting-desc">Warm sunset rays and soft edge framing over pixel art.</span>
+              </div>
+              <input type="checkbox" id="setting-atmosphere" class="toggle-input" checked />
+              <span class="toggle-track" aria-hidden="true"></span>
+            </label>
+
+            <div class="setting-row setting-row-danger">
+              <div>
+                <span class="setting-name">Reset Progression</span>
+                <span class="setting-desc" id="reset-desc">Re-lock subsequent levels and clear saved best scores.</span>
+              </div>
+              <button type="button" class="btn btn-danger" id="btn-reset-progress" data-sfx="click">Reset</button>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn btn-ghost" data-nav="MENU" data-sfx="click">Back to Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- CREDITS overlay -->
+      <section class="overlay overlay-screen" id="overlay-credits" data-state-ui="CREDITS" hidden>
+        <div class="panel panel-medium">
+          <div class="screen-header">
+            <div>
+              <p class="eyebrow">Elevator Foundry</p>
+              <h2 class="panel-title panel-title-sm">Credits</h2>
+            </div>
+          </div>
+
+          <dl class="credits-list">
+            <div>
+              <dt>Concept &amp; Direction</dt>
+              <dd>Granary Thermopile Team</dd>
+            </div>
+            <div>
+              <dt>Pixel-Art Environment</dt>
+              <dd>Procedural 2D Canvas Engine (270p Nearest-Neighbor)</dd>
+            </div>
+            <div>
+              <dt>Color Palette</dt>
+              <dd>Golden Yellow · Warm Brown · Dark Grey · Glowing Orange</dd>
+            </div>
+            <div>
+              <dt>Technology</dt>
+              <dd>HTML5 Canvas · CSS3 · Vanilla ES6+ JavaScript · Web Audio API</dd>
+            </div>
+          </dl>
+
+          <p class="panel-sub credits-note">
+            Crafted with zero external runtime dependencies.
+          </p>
+
+          <div class="action-row">
+            <button type="button" class="btn btn-ghost" data-nav="MENU" data-sfx="click">Back to Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAUSED overlay -->
+      <section class="overlay" id="overlay-paused" data-state-ui="PAUSED" hidden>
+        <div class="panel panel-compact">
+          <p class="eyebrow" id="paused-level-label">Simulation Held</p>
+          <h2 class="panel-title">Paused</h2>
+          <p class="panel-sub">Thermal flux and loop time are frozen. Canvas remains responsive.</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-resume" data-sfx="confirm">Resume</button>
+            <button type="button" class="btn btn-ghost" id="btn-pause-levels" data-sfx="click">Levels</button>
+            <button type="button" class="btn btn-ghost" id="btn-pause-menu" data-sfx="click">Menu</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- LEVEL COMPLETE / GAME OVER overlay -->
       <section class="overlay" id="overlay-gameover" data-state-ui="GAME_OVER" hidden>
         <div class="panel panel-compact">
-          <p class="eyebrow">Cycle Complete</p>
+          <p class="eyebrow" id="gameover-eyebrow">Cycle Complete</p>
           <h2 class="panel-title" id="gameover-heading">Thermal Shutdown</h2>
           <p class="panel-sub" id="gameover-summary">Silo temperature exceeded safe operating margin.</p>
+
+          <div class="unlock-banner" id="unlock-banner" hidden>
+            ★ Level 2: Ember Foundry Unlocked!
+          </div>
+
           <dl class="summary-grid">
             <div>
               <dt>Energy Harvested</dt>
@@ -91,16 +292,19 @@
               <dd id="summary-time">0.0 s</dd>
             </div>
           </dl>
+
           <div class="action-row">
-            <button type="button" class="btn btn-primary" id="btn-retry">Restart</button>
-            <button type="button" class="btn btn-ghost" id="btn-over-menu">Menu</button>
+            <button type="button" class="btn btn-primary" id="btn-next-level" data-sfx="confirm" hidden>Next Level</button>
+            <button type="button" class="btn btn-primary" id="btn-retry" data-sfx="confirm">Restart</button>
+            <button type="button" class="btn btn-ghost" id="btn-over-levels" data-sfx="click">Levels</button>
+            <button type="button" class="btn btn-ghost" id="btn-over-menu" data-sfx="click">Menu</button>
           </div>
         </div>
       </section>
 
-      <!-- Subtle bottom tip shown only during active play -->
+      <!-- Active play bottom hint -->
       <footer class="play-hint" id="play-hint" hidden>
-        Click a grain chamber to vent excess heat · <kbd>G</kbd> End Cycle · <kbd>P</kbd> Pause · <kbd>D</kbd> Diagnostics
+        Click a grain chamber to vent excess heat · <kbd>1</kbd>–<kbd>4</kbd> Vent · <kbd>P</kbd> Pause · <kbd>G</kbd> End Cycle
       </footer>
     </div>
   </main>

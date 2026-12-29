@@ -1,18 +1,23 @@
 /* ==========================================================================
    Granary Thermopile
    Core foundation: responsive DPR-aware Canvas, fixed-clamp game loop,
-   asset loader, input manager, and reusable finite state machine.
+   asset loader, Web Audio synth SFX, persistent level unlocks, settings,
+   and reusable finite state machine.
    ========================================================================== */
 
 (() => {
   "use strict";
 
   // ------------------------------------------------------------------------
-  // Configuration & Constants
+  // Configuration, States & Levels
   // ------------------------------------------------------------------------
   const STATES = Object.freeze({
     BOOT: "BOOT",
     MENU: "MENU",
+    LEVEL_SELECT: "LEVEL_SELECT",
+    INSTRUCTIONS: "INSTRUCTIONS",
+    SETTINGS: "SETTINGS",
+    CREDITS: "CREDITS",
     PLAYING: "PLAYING",
     PAUSED: "PAUSED",
     GAME_OVER: "GAME_OVER",
@@ -27,33 +32,76 @@
     overheatThreshold: 100,
     ambientTempC: 22,
     maxTempC: 118,
-    palette: {
-      skyTop: "#1a1410",
-      skyMid: "#2b2017",
-      skyBottom: "#17120e",
-      ground: "#221a13",
-      groundEdge: "#5e462d",
-      brassLight: "#f4c772",
-      brassMid: "#c99242",
-      brassDark: "#6d481f",
-      ironBody: "#2d241c",
-      ironShadow: "#1b1510",
-      ember: "#df6236",
-      amber: "#f2b655",
-      cool: "#6aa8a2",
-      steam: "#e7decb",
-      ink: "#f6ebd7",
-      inkMuted: "#baa88b",
-    },
+    saveKey: "granary_thermopile_save_v1",
   });
 
-  // Register project assets here so BootState preloads them automatically.
+  // Add future levels here — only Level 1 is unlocked initially; completing a
+  // level automatically unlocks the subsequent entry.
+  const LEVELS = Object.freeze([
+    {
+      id: 1,
+      code: "SECTOR 01",
+      name: "Headhouse Intake",
+      difficulty: "Standard",
+      targetEnergyKJ: 60,
+      heatRateMultiplier: 1.0,
+      description: "Stabilize the primary grain bins and harvest 60 kJ before any chamber overheats.",
+      thumb: `
+        <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+          <rect width="160" height="90" fill="#2b1e21"/>
+          <rect y="28" width="160" height="22" fill="#6b341e"/>
+          <rect y="50" width="160" height="26" fill="#c96f26"/>
+          <circle cx="118" cy="48" r="14" fill="#ffda63"/>
+          <rect x="20" y="24" width="22" height="52" fill="#252831"/>
+          <rect x="24" y="32" width="5" height="6" fill="#ffb43d"/>
+          <rect x="33" y="32" width="5" height="6" fill="#ffb43d"/>
+          <rect x="52" y="38" width="14" height="38" fill="#343842"/>
+          <rect x="70" y="38" width="14" height="38" fill="#343842"/>
+          <rect x="88" y="38" width="14" height="38" fill="#343842"/>
+          <rect x="55" y="54" width="8" height="16" fill="#f2be41"/>
+          <rect x="73" y="48" width="8" height="22" fill="#ffda63"/>
+          <rect x="91" y="56" width="8" height="14" fill="#f2be41"/>
+          <polygon points="116,76 136,46 156,76" fill="#f2be41"/>
+          <polygon points="136,46 146,76 156,76" fill="#ffda63"/>
+          <rect y="76" width="160" height="14" fill="#18191f"/>
+        </svg>`,
+    },
+    {
+      id: 2,
+      code: "SECTOR 02",
+      name: "Ember Foundry",
+      difficulty: "Intense",
+      targetEnergyKJ: 120,
+      heatRateMultiplier: 1.45,
+      description: "High-output furnace run. Vent rapidly to harvest 120 kJ under surging thermal load.",
+      thumb: `
+        <svg viewBox="0 0 160 90" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+          <rect width="160" height="90" fill="#1c1215"/>
+          <rect y="26" width="160" height="24" fill="#5e1f10"/>
+          <rect y="50" width="160" height="26" fill="#b84214"/>
+          <circle cx="44" cy="46" r="16" fill="#ff7e1f"/>
+          <rect x="18" y="20" width="24" height="56" fill="#1d1f26"/>
+          <rect x="22" y="52" width="16" height="18" fill="#ff7e1f"/>
+          <rect x="26" y="56" width="8" height="12" fill="#ffe596"/>
+          <rect x="50" y="34" width="16" height="42" fill="#2c303a"/>
+          <rect x="70" y="34" width="16" height="42" fill="#2c303a"/>
+          <rect x="90" y="34" width="16" height="42" fill="#2c303a"/>
+          <rect x="53" y="42" width="10" height="26" fill="#ff7e1f"/>
+          <rect x="73" y="39" width="10" height="29" fill="#ffb43d"/>
+          <rect x="93" y="46" width="10" height="22" fill="#d94f12"/>
+          <polygon points="114,76 136,42 158,76" fill="#db9a2a"/>
+          <polygon points="136,42 146,76 158,76" fill="#ffda63"/>
+          <rect y="76" width="160" height="14" fill="#121317"/>
+        </svg>`,
+    },
+  ]);
+
   const ASSET_MANIFEST = [
     { key: "emblem", type: "image", src: "assets/thermopile-mark.svg" },
   ];
 
   // ------------------------------------------------------------------------
-  // Utility Helpers
+  // Utilities
   // ------------------------------------------------------------------------
   function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
@@ -65,6 +113,186 @@
 
   function formatNumber(value, decimals = 0) {
     return Number(value).toFixed(decimals);
+  }
+
+  // ------------------------------------------------------------------------
+  // Persistent Save & Settings Store
+  // ------------------------------------------------------------------------
+  const DEFAULT_SAVE = Object.freeze({
+    unlockedLevel: 1,
+    selectedLevel: 1,
+    completedLevels: [],
+    bestEnergy: {},
+    settings: {
+      sfx: true,
+      parallax: true,
+      atmosphere: true,
+    },
+  });
+
+  class SaveStore {
+    constructor(key) {
+      this.key = key;
+      this.data = this._load();
+    }
+
+    _load() {
+      try {
+        const raw = window.localStorage.getItem(this.key);
+        if (!raw) return this._cloneDefault();
+        const parsed = JSON.parse(raw);
+        return {
+          unlockedLevel: clamp(Number(parsed.unlockedLevel) || 1, 1, LEVELS.length),
+          selectedLevel: clamp(Number(parsed.selectedLevel) || 1, 1, LEVELS.length),
+          completedLevels: Array.isArray(parsed.completedLevels)
+            ? parsed.completedLevels.filter((n) => Number.isInteger(n) && n >= 1 && n <= LEVELS.length)
+            : [],
+          bestEnergy: parsed.bestEnergy && typeof parsed.bestEnergy === "object" ? { ...parsed.bestEnergy } : {},
+          settings: {
+            sfx: parsed.settings?.sfx !== false,
+            parallax: parsed.settings?.parallax !== false,
+            atmosphere: parsed.settings?.atmosphere !== false,
+          },
+        };
+      } catch {
+        return this._cloneDefault();
+      }
+    }
+
+    _cloneDefault() {
+      return {
+        unlockedLevel: DEFAULT_SAVE.unlockedLevel,
+        selectedLevel: DEFAULT_SAVE.selectedLevel,
+        completedLevels: [],
+        bestEnergy: {},
+        settings: { ...DEFAULT_SAVE.settings },
+      };
+    }
+
+    save() {
+      try {
+        window.localStorage.setItem(this.key, JSON.stringify(this.data));
+      } catch {
+        // Ignore storage quota or private-mode errors gracefully.
+      }
+    }
+
+    isUnlocked(levelId) {
+      return levelId <= this.data.unlockedLevel;
+    }
+
+    isCompleted(levelId) {
+      return this.data.completedLevels.includes(levelId);
+    }
+
+    recordRun(levelId, energyKJ, completed) {
+      const prevBest = Number(this.data.bestEnergy[levelId] || 0);
+      if (energyKJ > prevBest) {
+        this.data.bestEnergy[levelId] = Number(energyKJ.toFixed(1));
+      }
+
+      let unlockedNextId = null;
+      if (completed) {
+        if (!this.data.completedLevels.includes(levelId)) {
+          this.data.completedLevels.push(levelId);
+        }
+        const nextId = levelId + 1;
+        if (nextId <= LEVELS.length && nextId > this.data.unlockedLevel) {
+          this.data.unlockedLevel = nextId;
+          unlockedNextId = nextId;
+        }
+      }
+
+      this.save();
+      return unlockedNextId;
+    }
+
+    resetProgress() {
+      this.data.unlockedLevel = 1;
+      this.data.selectedLevel = 1;
+      this.data.completedLevels = [];
+      this.data.bestEnergy = {};
+      this.save();
+    }
+  }
+
+  // ------------------------------------------------------------------------
+  // Minimal Web Audio Synthesizer (Zero External Files Needed)
+  // ------------------------------------------------------------------------
+  class SoundFX {
+    constructor(isEnabledFn) {
+      this.isEnabled = isEnabledFn;
+      this.ctx = null;
+    }
+
+    _ensureCtx() {
+      if (!this.isEnabled()) return null;
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    play(kind) {
+      const ctx = this._ensureCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      if (kind === "click") {
+        this._tone(ctx, 420, 290, 0.06, "triangle", 0.06, now);
+      } else if (kind === "confirm") {
+        this._tone(ctx, 392, 587, 0.09, "triangle", 0.08, now);
+        this._tone(ctx, 587, 784, 0.12, "sine", 0.06, now + 0.05);
+      } else if (kind === "locked") {
+        this._tone(ctx, 185, 130, 0.11, "sawtooth", 0.055, now);
+      } else if (kind === "vent") {
+        this._noiseBurst(ctx, 0.18, 0.075, now);
+      } else if (kind === "unlock") {
+        this._tone(ctx, 440, 440, 0.12, "triangle", 0.08, now);
+        this._tone(ctx, 554.37, 554.37, 0.14, "triangle", 0.08, now + 0.09);
+        this._tone(ctx, 659.25, 659.25, 0.24, "sine", 0.09, now + 0.18);
+      } else if (kind === "fail") {
+        this._tone(ctx, 240, 110, 0.28, "sawtooth", 0.06, now);
+      }
+    }
+
+    _tone(ctx, f0, f1, dur, type, vol, start) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, start);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), start + dur);
+      gain.gain.setValueAtTime(vol, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur + 0.01);
+    }
+
+    _noiseBurst(ctx, dur, vol, start) {
+      const bufferSize = Math.floor(ctx.sampleRate * dur);
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(1600, start);
+      filter.Q.setValueAtTime(0.9, start);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(vol, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      src.connect(filter).connect(gain).connect(ctx.destination);
+      src.start(start);
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -100,8 +328,10 @@
           this.errors.push({ key: entry.key, src: entry.src, error: err });
         } finally {
           this.loadedCount += 1;
-          const progress = this.loadedCount / this.totalCount;
-          onProgress?.(progress, `Loaded ${entry.key} (${this.loadedCount}/${this.totalCount})`);
+          onProgress?.(
+            this.loadedCount / this.totalCount,
+            `Loaded ${entry.key} (${this.loadedCount}/${this.totalCount})`
+          );
         }
       });
 
@@ -116,10 +346,6 @@
         img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
         img.src = src;
       });
-    }
-
-    getImage(key) {
-      return this.images.get(key) || null;
     }
   }
 
@@ -144,7 +370,6 @@
       this.resize();
       window.addEventListener("resize", this._handleWindowResize);
       window.addEventListener("orientationchange", this._handleWindowResize);
-
       if (typeof ResizeObserver === "function" && this.container) {
         this._resizeObserver = new ResizeObserver(() => this.resize());
         this._resizeObserver.observe(this.container);
@@ -311,18 +536,13 @@
 
     transition(name, params = {}) {
       const next = this.states.get(name);
-      if (!next) {
-        throw new Error(`Unknown game state: ${name}`);
-      }
-      if (this.current === next && !params.force) {
-        return;
-      }
+      if (!next) throw new Error(`Unknown game state: ${name}`);
+      if (this.current === next && !params.force) return;
 
       if (this.current) {
         this.previousName = this.current.name;
         this.current.exit();
       }
-
       this.current = next;
       this.current.enter(params);
       this.onChange?.(this.current.name, this.previousName, params);
@@ -338,6 +558,23 @@
 
     notifyResize(width, height) {
       this.current?.onResize(width, height);
+    }
+  }
+
+  // ------------------------------------------------------------------------
+  // Ambient Background Base State (reused by Menu, Level Select, etc.)
+  // ------------------------------------------------------------------------
+  class AmbientSceneState extends GameState {
+    enter() {
+      this.game.scene.hoveredSiloIndex = -1;
+    }
+
+    update(dt) {
+      this.game.scene.updateAmbient(dt, this.game.surface.width, this.game.surface.height);
+    }
+
+    render(ctx, width, height) {
+      this.game.scene.render(ctx, width, height, { interactive: false });
     }
   }
 
@@ -365,7 +602,7 @@
         if (statusEl && message) statusEl.textContent = message;
       };
 
-      updateBar(0.15, "Calibrating canvas surface…");
+      updateBar(0.15, "Calibrating pixel buffer…");
 
       this.game.assets
         .loadAll(ASSET_MANIFEST, (progress, message) => {
@@ -375,9 +612,7 @@
           const errCount = this.game.assets.errors.length;
           updateBar(
             1,
-            errCount > 0
-              ? `Ready (${errCount} optional asset fallback)`
-              : "All systems ready"
+            errCount > 0 ? `Ready (${errCount} optional asset fallback)` : "All systems ready"
           );
           window.setTimeout(() => {
             if (this.game.stateManager.current?.name === STATES.BOOT) {
@@ -388,34 +623,51 @@
     }
 
     render(ctx, width, height) {
-      this.game.scene.render(ctx, width, height, {
-        interactive: false,
-      });
+      this.game.scene.render(ctx, width, height, { interactive: false });
     }
   }
 
-  class MenuState extends GameState {
+  class MenuState extends AmbientSceneState {
     constructor(game) {
       super(STATES.MENU, game);
     }
 
     enter() {
-      this.game.scene.hoveredSiloIndex = -1;
-    }
-
-    update(dt) {
-      this.game.scene.updateAmbient(dt, this.game.surface.width, this.game.surface.height);
-    }
-
-    render(ctx, width, height) {
-      this.game.scene.render(ctx, width, height, {
-        interactive: false,
-      });
+      super.enter();
+      this.game.refreshMenuBadges();
     }
 
     onKeyDown(event, repeat) {
       if (!repeat && (event.code === "Enter" || event.code === "Space")) {
-        this.game.stateManager.transition(STATES.PLAYING, { reset: true });
+        this.game.sfx.play("confirm");
+        this.game.startLevel(this.game.getDefaultPlayLevelId());
+      }
+    }
+  }
+
+  class LevelSelectState extends AmbientSceneState {
+    constructor(game) {
+      super(STATES.LEVEL_SELECT, game);
+    }
+
+    enter() {
+      super.enter();
+      this.game.renderLevelCards();
+    }
+
+    onKeyDown(event, repeat) {
+      if (!repeat && event.code === "Escape") {
+        this.game.sfx.play("click");
+        this.game.stateManager.transition(STATES.MENU);
+      }
+    }
+  }
+
+  class SubScreenState extends AmbientSceneState {
+    onKeyDown(event, repeat) {
+      if (!repeat && event.code === "Escape") {
+        this.game.sfx.play("click");
+        this.game.stateManager.transition(STATES.MENU);
       }
     }
   }
@@ -427,12 +679,15 @@
 
     enter(params = {}) {
       if (params.reset) {
+        const level = this.game.getActiveLevel();
+        this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
         this.game.scene.resetSilos();
       }
       this.game.updateTelemetryHUD();
     }
 
     update(dt) {
+      const level = this.game.getActiveLevel();
       const overheated = this.game.scene.updateActive(
         dt,
         this.game.surface.width,
@@ -440,8 +695,32 @@
       );
       this.game.updateTelemetryHUD();
 
-      if (overheated) {
+      // Victory condition: reach level target energy before overheating!
+      if (this.game.scene.energyHarvestedKJ >= level.targetEnergyKJ) {
+        const unlockedNextId = this.game.saveStore.recordRun(
+          level.id,
+          this.game.scene.energyHarvestedKJ,
+          true
+        );
+        this.game.sfx.play("unlock");
         this.game.stateManager.transition(STATES.GAME_OVER, {
+          victory: true,
+          levelId: level.id,
+          unlockedNextId,
+          reason: `${level.name} target (${level.targetEnergyKJ} kJ) achieved safely!`,
+          energyKJ: this.game.scene.energyHarvestedKJ,
+          elapsed: this.game.scene.elapsedSession,
+        });
+        return;
+      }
+
+      if (overheated) {
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.sfx.play("fail");
+        this.game.stateManager.transition(STATES.GAME_OVER, {
+          victory: false,
+          levelId: level.id,
+          unlockedNextId: null,
           reason: `${overheated.label} reached thermal shutdown threshold.`,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
@@ -450,9 +729,7 @@
     }
 
     render(ctx, width, height) {
-      this.game.scene.render(ctx, width, height, {
-        interactive: true,
-      });
+      this.game.scene.render(ctx, width, height, { interactive: true });
     }
 
     onPointerMove(point) {
@@ -462,23 +739,32 @@
     onPointerDown(point) {
       const index = this.game.scene.hitTest(point);
       this.game.scene.hoveredSiloIndex = index;
-      if (index !== -1) {
-        this.game.scene.ventSilo(index);
+      if (index !== -1 && this.game.scene.ventSilo(index)) {
+        this.game.sfx.play("vent");
       }
     }
 
     onKeyDown(event, repeat) {
       if (repeat) return;
       if (event.code === "KeyP" || event.code === "Escape") {
+        this.game.sfx.play("click");
         this.game.stateManager.transition(STATES.PAUSED);
       } else if (event.code === "KeyG") {
+        const level = this.game.getActiveLevel();
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.sfx.play("fail");
         this.game.stateManager.transition(STATES.GAME_OVER, {
+          victory: false,
+          levelId: level.id,
+          unlockedNextId: null,
           reason: "Cycle ended manually by operator.",
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         });
       } else if (event.key >= "1" && event.key <= String(CONFIG.siloCount)) {
-        this.game.scene.ventSilo(Number(event.key) - 1);
+        if (this.game.scene.ventSilo(Number(event.key) - 1)) {
+          this.game.sfx.play("vent");
+        }
       }
     }
   }
@@ -488,16 +774,19 @@
       super(STATES.PAUSED, game);
     }
 
+    enter() {
+      const lvl = this.game.getActiveLevel();
+      const label = document.getElementById("paused-level-label");
+      if (label) label.textContent = `${lvl.code} · ${lvl.name}`;
+    }
+
     render(ctx, width, height) {
-      // Keep the frozen scene responsive on resize while paused.
-      this.game.scene.render(ctx, width, height, {
-        interactive: false,
-        emblem: this.game.assets.getImage("emblem"),
-      });
+      this.game.scene.render(ctx, width, height, { interactive: false });
     }
 
     onKeyDown(event, repeat) {
       if (!repeat && (event.code === "KeyP" || event.code === "Escape" || event.code === "Enter")) {
+        this.game.sfx.play("click");
         this.game.stateManager.transition(STATES.PLAYING);
       }
     }
@@ -506,16 +795,24 @@
   class GameOverState extends GameState {
     constructor(game) {
       super(STATES.GAME_OVER, game);
+      this.lastParams = {};
     }
 
     enter(params = {}) {
+      this.lastParams = params;
+      const eyebrowEl = document.getElementById("gameover-eyebrow");
+      const headingEl = document.getElementById("gameover-heading");
       const summaryEl = document.getElementById("gameover-summary");
       const energyEl = document.getElementById("summary-energy");
       const timeEl = document.getElementById("summary-time");
+      const unlockBanner = document.getElementById("unlock-banner");
+      const nextBtn = document.getElementById("btn-next-level");
 
+      const victory = Boolean(params.victory);
+      if (eyebrowEl) eyebrowEl.textContent = victory ? "Sector Complete" : "Cycle Ended";
+      if (headingEl) headingEl.textContent = victory ? "Level Cleared!" : "Thermal Shutdown";
       if (summaryEl) {
-        summaryEl.textContent =
-          params.reason || "Silo temperature exceeded safe operating margin.";
+        summaryEl.textContent = params.reason || "Silo temperature exceeded safe operating margin.";
       }
       if (energyEl) {
         energyEl.textContent = `${formatNumber(params.energyKJ || 0, 1)} kJ`;
@@ -523,17 +820,42 @@
       if (timeEl) {
         timeEl.textContent = `${formatNumber(params.elapsed || 0, 1)} s`;
       }
+
+      if (unlockBanner) {
+        if (params.unlockedNextId) {
+          const nextLvl = LEVELS.find((l) => l.id === params.unlockedNextId);
+          unlockBanner.textContent = nextLvl
+            ? `★ Level ${nextLvl.id}: ${nextLvl.name} Unlocked!`
+            : "★ Next Level Unlocked!";
+          unlockBanner.hidden = false;
+        } else {
+          unlockBanner.hidden = true;
+        }
+      }
+
+      if (nextBtn) {
+        const nextId = (params.levelId || this.game.activeLevelId) + 1;
+        const canGoNext = victory && nextId <= LEVELS.length && this.game.saveStore.isUnlocked(nextId);
+        nextBtn.hidden = !canGoNext;
+        if (canGoNext) {
+          nextBtn.textContent = `Play Level ${nextId}`;
+        }
+      }
+
+      this.game.refreshMenuBadges();
     }
 
     render(ctx, width, height) {
-      this.game.scene.render(ctx, width, height, {
-        interactive: false,
-      });
+      this.game.scene.render(ctx, width, height, { interactive: false });
     }
 
     onKeyDown(event, repeat) {
       if (!repeat && (event.code === "Enter" || event.code === "Space" || event.code === "KeyR")) {
-        this.game.stateManager.transition(STATES.PLAYING, { reset: true });
+        this.game.sfx.play("confirm");
+        this.game.startLevel(this.game.activeLevelId);
+      } else if (!repeat && event.code === "Escape") {
+        this.game.sfx.play("click");
+        this.game.stateManager.transition(STATES.MENU);
       }
     }
   }
@@ -546,6 +868,9 @@
       this.canvas = canvas;
       this.container = container;
       this.assets = new AssetLoader();
+      this.saveStore = new SaveStore(CONFIG.saveKey);
+      this.sfx = new SoundFX(() => this.saveStore.data.settings.sfx);
+
       this.scene = new window.GrainElevatorEnvironment({
         siloCount: CONFIG.siloCount,
         ventCooldown: CONFIG.ventCooldown,
@@ -553,10 +878,14 @@
         overheatThreshold: CONFIG.overheatThreshold,
         ambientTempC: CONFIG.ambientTempC,
         maxTempC: CONFIG.maxTempC,
+        enableAtmosphere: this.saveStore.data.settings.atmosphere,
       });
 
+      this.activeLevelId = clamp(this.saveStore.data.selectedLevel, 1, this.saveStore.data.unlockedLevel);
       this.debugEnabled = false;
       this.uiHidden = false;
+      this.resetArmedTimer = null;
+
       this.rafId = null;
       this.lastTimestamp = 0;
       this.fps = 0;
@@ -573,8 +902,11 @@
       this.input = new InputManager(canvas, this.surface, {
         onKeyDown: (e, repeat) => this._handleGlobalKeyDown(e, repeat),
         onPointerMove: (pt, e) => {
-          const normX = this.surface.width > 0 ? (pt.x / this.surface.width) * 2 - 1 : 0;
-          this.scene.setPointerParallax(normX);
+          if (this.saveStore.data.settings.parallax && this.surface.width > 0) {
+            this.scene.setPointerParallax((pt.x / this.surface.width) * 2 - 1);
+          } else {
+            this.scene.setPointerParallax(0);
+          }
           this.stateManager.current?.onPointerMove(pt, e);
         },
         onPointerDown: (pt, e) => this.stateManager.current?.onPointerDown(pt, e),
@@ -584,11 +916,38 @@
       this.stateManager
         .register(new BootState(this))
         .register(new MenuState(this))
+        .register(new LevelSelectState(this))
+        .register(new SubScreenState(STATES.INSTRUCTIONS, this))
+        .register(new SubScreenState(STATES.SETTINGS, this))
+        .register(new SubScreenState(STATES.CREDITS, this))
         .register(new PlayingState(this))
         .register(new PausedState(this))
         .register(new GameOverState(this));
 
       this._bindControls();
+      this._syncSettingsUI();
+      this.refreshMenuBadges();
+      this.renderLevelCards();
+    }
+
+    getActiveLevel() {
+      return LEVELS.find((l) => l.id === this.activeLevelId) || LEVELS[0];
+    }
+
+    getDefaultPlayLevelId() {
+      return this.saveStore.isUnlocked(this.activeLevelId) ? this.activeLevelId : 1;
+    }
+
+    startLevel(levelId) {
+      if (!this.saveStore.isUnlocked(levelId)) {
+        this.sfx.play("locked");
+        return false;
+      }
+      this.activeLevelId = levelId;
+      this.saveStore.data.selectedLevel = levelId;
+      this.saveStore.save();
+      this.stateManager.transition(STATES.PLAYING, { reset: true });
+      return true;
     }
 
     start() {
@@ -646,12 +1005,113 @@
       }
     }
 
+    refreshMenuBadges() {
+      const unlocked = this.saveStore.data.unlockedLevel;
+      const playMeta = document.getElementById("menu-play-meta");
+      const levelsMeta = document.getElementById("menu-levels-meta");
+      const counterEl = document.getElementById("levels-unlock-counter");
+      if (playMeta) playMeta.textContent = `Level ${this.getDefaultPlayLevelId()}`;
+      if (levelsMeta) levelsMeta.textContent = `${unlocked} / ${LEVELS.length} Unlocked`;
+      if (counterEl) counterEl.textContent = `${unlocked} / ${LEVELS.length} Unlocked`;
+    }
+
+    renderLevelCards() {
+      const grid = document.getElementById("level-grid");
+      const feedback = document.getElementById("level-select-feedback");
+      if (!grid) return;
+
+      grid.innerHTML = "";
+      this.refreshMenuBadges();
+
+      LEVELS.forEach((level) => {
+        const unlocked = this.saveStore.isUnlocked(level.id);
+        const completed = this.saveStore.isCompleted(level.id);
+        const best = this.saveStore.data.bestEnergy[level.id];
+
+        const card = document.createElement("button");
+        card.type = "button";
+        card.setAttribute("role", "listitem");
+        card.className = `level-card ${unlocked ? "level-card-unlocked" : "level-card-locked"}`;
+        card.setAttribute("aria-disabled", String(!unlocked));
+
+        const statusClass = !unlocked
+          ? "status-locked"
+          : completed
+          ? "status-complete"
+          : "status-ready";
+        const statusText = !unlocked ? "Locked" : completed ? "Completed" : "Unlocked";
+
+        const lockOverlay = unlocked
+          ? ""
+          : `<div class="level-lock-overlay" aria-hidden="true">
+               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                 <rect x="4" y="11" width="16" height="10" rx="2" fill="rgba(20,18,20,0.75)"/>
+                 <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+                 <circle cx="12" cy="16" r="1.2" fill="currentColor"/>
+               </svg>
+             </div>`;
+
+        card.innerHTML = `
+          <div class="level-thumb">
+            ${level.thumb}
+            ${lockOverlay}
+          </div>
+          <div class="level-badge-row">
+            <span class="level-num">Level ${level.id} · ${level.difficulty}</span>
+            <span class="level-status ${statusClass}">${statusText}</span>
+          </div>
+          <h3 class="level-card-title">${level.name}</h3>
+          <p class="level-card-desc">${unlocked ? level.description : `Complete Level ${level.id - 1} to unlock this furnace shift.`}</p>
+          <div class="level-meta-row">
+            <span>Goal: <strong>${level.targetEnergyKJ} kJ</strong></span>
+            <span>${best !== undefined ? `Best: <strong>${formatNumber(best, 1)} kJ</strong>` : unlocked ? "Ready" : "Locked"}</span>
+          </div>
+        `;
+
+        card.addEventListener("click", () => {
+          if (unlocked) {
+            this.sfx.play("confirm");
+            this.startLevel(level.id);
+          } else {
+            this.sfx.play("locked");
+            card.classList.remove("is-shaking");
+            void card.offsetWidth; // trigger reflow to restart shake
+            card.classList.add("is-shaking");
+            if (feedback) {
+              feedback.textContent = `Level ${level.id} is locked — complete Level ${level.id - 1} first!`;
+            }
+          }
+        });
+
+        grid.appendChild(card);
+      });
+    }
+
     updateTelemetryHUD() {
+      const level = this.getActiveLevel();
+      const lvlEl = document.getElementById("hud-level-badge");
+      if (lvlEl) {
+        const cur = formatNumber(this.scene.energyHarvestedKJ, 0);
+        lvlEl.textContent = `LVL ${level.id} · ${cur}/${level.targetEnergyKJ} kJ`;
+      }
+
       const el = document.getElementById("hud-telemetry");
       if (!el) return;
       const watts = Math.round(this.scene.currentWatts);
       const load = Math.round(this.scene.averageLoad());
       el.textContent = `${String(watts).padStart(3, "0")} W · ${load}% Load`;
+    }
+
+    _syncSettingsUI() {
+      const s = this.saveStore.data.settings;
+      const sfxEl = document.getElementById("setting-sfx");
+      const parEl = document.getElementById("setting-parallax");
+      const atmEl = document.getElementById("setting-atmosphere");
+      if (sfxEl) sfxEl.checked = s.sfx;
+      if (parEl) parEl.checked = s.parallax;
+      if (atmEl) atmEl.checked = s.atmosphere;
+      this.scene.enableAtmosphere = s.atmosphere;
+      if (!s.parallax) this.scene.setPointerParallax(0);
     }
 
     _handleGlobalKeyDown(event, repeat) {
@@ -672,75 +1132,197 @@
         if (el) el.addEventListener("click", handler);
       };
 
-      on("btn-start", () => this.stateManager.transition(STATES.PLAYING, { reset: true }));
-      on("btn-resume", () => this.stateManager.transition(STATES.PLAYING));
+      // Main menu navigation
+      on("btn-play", () => {
+        this.sfx.play("confirm");
+        this.startLevel(this.getDefaultPlayLevelId());
+      });
+      on("btn-levels", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.LEVEL_SELECT);
+      });
+      on("btn-instructions", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.INSTRUCTIONS);
+      });
+      on("btn-settings", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.SETTINGS);
+      });
+      on("btn-credits", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.CREDITS);
+      });
+
+      // Generic back buttons
+      document.querySelectorAll("[data-nav]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-nav");
+          if (target) {
+            this.sfx.play("click");
+            this.stateManager.transition(target);
+          }
+        });
+      });
+
+      // Instructions play shortcut
+      on("btn-instructions-play", () => {
+        this.sfx.play("confirm");
+        this.startLevel(this.getDefaultPlayLevelId());
+      });
+
+      // Pause / Game Over controls
+      on("btn-resume", () => {
+        this.sfx.play("confirm");
+        this.stateManager.transition(STATES.PLAYING);
+      });
       on("btn-pause", () => {
         const cur = this.stateManager.current?.name;
+        this.sfx.play("click");
         if (cur === STATES.PLAYING) {
           this.stateManager.transition(STATES.PAUSED);
         } else if (cur === STATES.PAUSED) {
           this.stateManager.transition(STATES.PLAYING);
         }
       });
-      on("btn-pause-menu", () => this.stateManager.transition(STATES.MENU));
-      on("btn-over-menu", () => this.stateManager.transition(STATES.MENU));
-      on("btn-retry", () => this.stateManager.transition(STATES.PLAYING, { reset: true }));
+      on("btn-pause-levels", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.LEVEL_SELECT);
+      });
+      on("btn-pause-menu", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.MENU);
+      });
+      on("btn-over-levels", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.LEVEL_SELECT);
+      });
+      on("btn-over-menu", () => {
+        this.sfx.play("click");
+        this.stateManager.transition(STATES.MENU);
+      });
+      on("btn-retry", () => {
+        this.sfx.play("confirm");
+        this.startLevel(this.activeLevelId);
+      });
+      on("btn-next-level", () => {
+        const nextId = this.activeLevelId + 1;
+        this.sfx.play("confirm");
+        this.startLevel(nextId);
+      });
+
+      // HUD utilities
       on("btn-debug", () => this.toggleDebug());
       on("btn-ui", () => this.toggleUI());
+
+      // Settings toggles
+      const bindToggle = (id, key) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("change", () => {
+          this.saveStore.data.settings[key] = el.checked;
+          this.saveStore.save();
+          this._syncSettingsUI();
+          this.sfx.play("click");
+        });
+      };
+      bindToggle("setting-sfx", "sfx");
+      bindToggle("setting-parallax", "parallax");
+      bindToggle("setting-atmosphere", "atmosphere");
+
+      // Double-click inline Reset Progress confirmation
+      const resetBtn = document.getElementById("btn-reset-progress");
+      const resetDesc = document.getElementById("reset-desc");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          if (!resetBtn.classList.contains("is-armed")) {
+            resetBtn.classList.add("is-armed");
+            resetBtn.textContent = "Confirm Reset";
+            if (resetDesc) resetDesc.textContent = "Click again to re-lock Level 2 and clear saved scores.";
+            this.sfx.play("click");
+            window.clearTimeout(this.resetArmedTimer);
+            this.resetArmedTimer = window.setTimeout(() => {
+              resetBtn.classList.remove("is-armed");
+              resetBtn.textContent = "Reset";
+              if (resetDesc) resetDesc.textContent = "Re-lock subsequent levels and clear saved best scores.";
+            }, 3500);
+            return;
+          }
+
+          window.clearTimeout(this.resetArmedTimer);
+          this.saveStore.resetProgress();
+          this.activeLevelId = 1;
+          this.refreshMenuBadges();
+          this.renderLevelCards();
+          resetBtn.classList.remove("is-armed");
+          resetBtn.textContent = "Cleared!";
+          if (resetDesc) resetDesc.textContent = "Progress reset — only Level 1 is unlocked.";
+          this.sfx.play("locked");
+          window.setTimeout(() => {
+            resetBtn.textContent = "Reset";
+            if (resetDesc) resetDesc.textContent = "Re-lock subsequent levels and clear saved best scores.";
+          }, 1800);
+        });
+      }
     }
 
     _syncUIForState(stateName) {
+      const shell = document.getElementById("app-shell");
+      if (shell) shell.classList.toggle("state-menu", stateName === STATES.MENU);
+
       const pill = document.getElementById("state-pill");
-      if (pill) pill.textContent = stateName;
+      if (pill) pill.textContent = stateName.replace("_", " ");
 
       const overlays = document.querySelectorAll("[data-state-ui]");
       overlays.forEach((overlay) => {
-        overlay.hidden = overlay.getAttribute("data-state-ui") !== stateName;
+        const shouldShow = overlay.getAttribute("data-state-ui") === stateName;
+        overlay.hidden = !shouldShow;
+        overlay.classList.remove("is-leaving");
       });
 
+      const showPause = stateName === STATES.PLAYING || stateName === STATES.PAUSED;
       const pauseBtn = document.getElementById("btn-pause");
       if (pauseBtn) {
-        const showPause = stateName === STATES.PLAYING || stateName === STATES.PAUSED;
         pauseBtn.hidden = !showPause;
         pauseBtn.textContent = stateName === STATES.PAUSED ? "Resume" : "Pause";
       }
 
       const telemetry = document.getElementById("hud-telemetry");
-      if (telemetry) {
-        telemetry.hidden = stateName !== STATES.PLAYING && stateName !== STATES.PAUSED;
-      }
+      if (telemetry) telemetry.hidden = !showPause;
+
+      const lvlBadge = document.getElementById("hud-level-badge");
+      if (lvlBadge) lvlBadge.hidden = !showPause;
 
       const playHint = document.getElementById("play-hint");
-      if (playHint) {
-        playHint.hidden = stateName !== STATES.PLAYING;
-      }
+      if (playHint) playHint.hidden = stateName !== STATES.PLAYING;
     }
 
     _renderDiagnostics(ctx) {
+      const level = this.getActiveLevel();
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
+        `LEVEL   : ${level.id} (${this.saveStore.data.unlockedLevel}/${LEVELS.length} unlocked)`,
         `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
         `PIXEL   : ${this.scene.bufW}x${this.scene.bufH} @ ${this.scene.scale.toFixed(2)}x`,
         `CANVAS  : ${this.surface.width}x${this.surface.height} css @ ${this.surface.dpr}x DPR`,
         `POINTER : ${Math.round(this.input.pointer.x)}, ${Math.round(this.input.pointer.y)}`,
-        `ASSETS  : ${this.assets.loadedCount}/${this.assets.totalCount} loaded`,
       ];
 
       ctx.save();
       const x = 16;
       const y = 56;
       const lineH = 16;
-      const boxW = 248;
+      const boxW = 264;
       const boxH = lines.length * lineH + 16;
 
-      ctx.fillStyle = "rgba(12, 9, 7, 0.82)";
-      ctx.strokeStyle = "rgba(217, 164, 82, 0.55)";
+      ctx.fillStyle = "rgba(12, 9, 10, 0.84)";
+      ctx.strokeStyle = "rgba(242, 190, 65, 0.58)";
       ctx.lineWidth = 1;
       ctx.fillRect(x, y, boxW, boxH);
       ctx.strokeRect(x, y, boxW, boxH);
 
       ctx.font = '11px "Cascadia Code", Consolas, monospace';
-      ctx.fillStyle = "#f4c772";
+      ctx.fillStyle = "#ffda63";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       lines.forEach((line, i) => {

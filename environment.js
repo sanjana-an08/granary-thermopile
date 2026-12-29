@@ -307,6 +307,10 @@
       this.skyCache = document.createElement("canvas");
       this.skyDirty = true;
 
+      // Configurable runtime options (driven by level & Settings)
+      this.heatRateMultiplier = options.heatRateMultiplier || 1;
+      this.enableAtmosphere = options.enableAtmosphere !== false;
+
       // Animation & gameplay state
       this.time = 0;
       this.elapsedSession = 0;
@@ -646,7 +650,7 @@
 
       let totalWatts = 0;
       let overheated = null;
-      const rampFactor = 1 + Math.min(this.elapsedSession / 55, 1.35);
+      const rampFactor = (1 + Math.min(this.elapsedSession / 55, 1.35)) * this.heatRateMultiplier;
 
       for (const s of this.silos) {
         s.pulse += dt * (2.0 + s.heat * 0.03);
@@ -812,7 +816,9 @@
       this._drawSmokePuffs(ctx);
 
       // 4. Diagonal golden light shafts from sunset horizon
-      this._drawSunShafts(ctx);
+      if (this.enableAtmosphere) {
+        this._drawSunShafts(ctx);
+      }
 
       // 5. Rear support steelwork & terraced scaffolding
       this._drawSteelScaffolding(ctx);
@@ -851,7 +857,9 @@
       this._drawForegroundFraming(ctx, Math.round(this.parallaxX * 6));
 
       // 16. Soft warm vignette around edges
-      this._drawEdgeVignette(ctx, W, H);
+      if (this.enableAtmosphere) {
+        this._drawEdgeVignette(ctx, W, H);
+      }
 
       // Blit pixel buffer crisply to the display canvas
       displayCtx.save();
