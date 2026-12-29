@@ -26,19 +26,53 @@
         </div>
 
         <div class="hud-actions">
-          <span class="hud-stat" id="hud-level-badge" hidden>LVL 1 · 0/60 kJ</span>
-          <span class="hud-stat" id="hud-telemetry" hidden>000 W · 0% Load</span>
+          <span class="hud-stat" id="hud-level-badge" hidden>LVL 1 · DOOR 0%</span>
+          <span class="hud-stat" id="hud-telemetry" hidden>0 kJ · Training</span>
+          <button type="button" class="icon-btn" id="btn-hud-restart" title="Restart current level" hidden>
+            Restart
+          </button>
+          <button type="button" class="icon-btn" id="btn-pause" title="Pause / Resume (P or Esc)" hidden>
+            Pause
+          </button>
           <button type="button" class="icon-btn" id="btn-ui" title="Hide / Show UI overlay (H)" aria-pressed="false">
             Hide UI
           </button>
           <button type="button" class="icon-btn" id="btn-debug" title="Toggle diagnostics (F3)" aria-pressed="false">
             Diag
           </button>
-          <button type="button" class="icon-btn" id="btn-pause" title="Pause / Resume (P or Esc)" hidden>
-            Pause
-          </button>
         </div>
       </header>
+
+      <!-- Live animated gameplay telemetry bar (Level, Phase, Score, Lines, Energy, Thermopile %) -->
+      <aside class="telemetry-strip" id="telemetry-strip" aria-label="Live gameplay telemetry" hidden>
+        <div class="tele-row">
+          <span class="tele-badge" id="tele-level">LVL 1</span>
+          <span class="tele-badge tele-phase" id="tele-phase">PHASE: CHARGE</span>
+          <span class="tele-kv">SCORE <strong id="tele-score">0</strong></span>
+          <span class="tele-kv">LINES <strong id="tele-lines">0</strong></span>
+          <span class="tele-kv" id="tele-hp-wrap" hidden>HP <strong id="tele-hp">3/3</strong></span>
+        </div>
+        <div class="tele-bars">
+          <div class="tele-bar-item">
+            <div class="tele-bar-head">
+              <span>ENERGY</span>
+              <span id="tele-energy-val">0 / 40 kJ</span>
+            </div>
+            <div class="tele-track">
+              <div class="tele-fill tele-fill-energy" id="tele-energy-bar"></div>
+            </div>
+          </div>
+          <div class="tele-bar-item">
+            <div class="tele-bar-head">
+              <span>THERMOPILE</span>
+              <span id="tele-charge-val">0%</span>
+            </div>
+            <div class="tele-track">
+              <div class="tele-fill tele-fill-charge" id="tele-charge-bar"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
 
       <!-- BOOT overlay -->
       <section class="overlay" id="overlay-boot" data-state-ui="BOOT">
@@ -266,6 +300,7 @@
           <p class="panel-sub">Thermal flux and loop time are frozen. Canvas remains responsive.</p>
           <div class="action-row">
             <button type="button" class="btn btn-primary" id="btn-resume" data-sfx="confirm">Resume</button>
+            <button type="button" class="btn btn-ghost" id="btn-pause-restart" data-sfx="confirm">Restart</button>
             <button type="button" class="btn btn-ghost" id="btn-pause-levels" data-sfx="click">Levels</button>
             <button type="button" class="btn btn-ghost" id="btn-pause-menu" data-sfx="click">Menu</button>
           </div>
@@ -286,14 +321,18 @@
             Transitioning to Level 2…
           </p>
 
-          <dl class="summary-grid">
+          <dl class="summary-grid summary-grid-3">
             <div>
-              <dt>Energy Harvested</dt>
+              <dt>Score</dt>
+              <dd id="summary-score">0</dd>
+            </div>
+            <div>
+              <dt>Energy</dt>
               <dd id="summary-energy">0 kJ</dd>
             </div>
             <div>
-              <dt>Elapsed Time</dt>
-              <dd id="summary-time">0.0 s</dd>
+              <dt>Lines / Time</dt>
+              <dd id="summary-time">0 · 0.0 s</dd>
             </div>
           </dl>
 

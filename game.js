@@ -240,6 +240,7 @@
     selectedLevel: 1,
     completedLevels: [],
     bestEnergy: {},
+    bestScore: {},
     settings: {
       sfx: true,
       parallax: true,
@@ -265,6 +266,7 @@
             ? parsed.completedLevels.filter((n) => Number.isInteger(n) && n >= 1 && n <= LEVELS.length)
             : [],
           bestEnergy: parsed.bestEnergy && typeof parsed.bestEnergy === "object" ? { ...parsed.bestEnergy } : {},
+          bestScore: parsed.bestScore && typeof parsed.bestScore === "object" ? { ...parsed.bestScore } : {},
           settings: {
             sfx: parsed.settings?.sfx !== false,
             parallax: parsed.settings?.parallax !== false,
@@ -282,6 +284,7 @@
         selectedLevel: DEFAULT_SAVE.selectedLevel,
         completedLevels: [],
         bestEnergy: {},
+        bestScore: {},
         settings: { ...DEFAULT_SAVE.settings },
       };
     }
@@ -302,10 +305,14 @@
       return this.data.completedLevels.includes(levelId);
     }
 
-    recordRun(levelId, energyKJ, completed) {
+    recordRun(levelId, energyKJ, completed, score = 0) {
       const prevBest = Number(this.data.bestEnergy[levelId] || 0);
       if (energyKJ > prevBest) {
         this.data.bestEnergy[levelId] = Number(energyKJ.toFixed(1));
+      }
+      const prevScore = Number(this.data.bestScore[levelId] || 0);
+      if (score > prevScore) {
+        this.data.bestScore[levelId] = Math.round(score);
       }
 
       let unlockedNextId = null;
@@ -329,6 +336,7 @@
       this.data.selectedLevel = 1;
       this.data.completedLevels = [];
       this.data.bestEnergy = {};
+      this.data.bestScore = {};
       this.save();
     }
   }
@@ -830,6 +838,8 @@
       this.game.canvas.focus({ preventScroll: true });
       if (params.reset) {
         const level = this.game.getActiveLevel();
+        this.game.score = 0;
+        this.game.linesCompleted = 0;
         this.game.scene.heatRateMultiplier = level.heatRateMultiplier;
         this.game.scene.layoutMode = level.layoutMode || "tutorial";
         this.game.scene.disableMovingMachinery = Boolean(level.disableMovingMachinery);
@@ -874,9 +884,20 @@
       }
       if (result.bounceCount > 0) {
         this.game.sfx.play("bounce");
+        this.game.score += result.bounceCount * 25;
       }
       if (result.rejectedCount > 0) {
         this.game.sfx.play("reject");
+      }
+      if (result.pulseArrivals > 0) {
+        this.game.linesCompleted += result.pulseArrivals;
+        this.game.score += result.pulseArrivals * 100;
+      }
+      if (result.becameFullCount > 0) {
+        this.game.score += result.becameFullCount * 250;
+      }
+      if (result.sealReleased) {
+        this.game.score += 500;
       }
       if (result.justUnlockedDoor) {
         this.game.sfx.play("doorOpen");
@@ -893,13 +914,15 @@
       this.game.updateTelemetryHUD();
 
       if (this.game.scene.playerHP <= 0) {
-        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false, this.game.score);
         this.game.sfx.play("fail");
         this.game.stateManager.transition(STATES.GAME_OVER, {
           victory: false,
           levelId: level.id,
           unlockedNextId: null,
           reason: "Explorer knocked out by a clogged auger hopper! Avoid moving hoppers.",
+          score: this.game.score,
+          lines: this.game.linesCompleted,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         });
@@ -909,10 +932,12 @@
       const overheated = result.overheated;
       // Victory condition: enter unlocked exit door -> play celebration anim -> transition!
       if (result.enteredExit) {
+        this.game.score += 1000;
         const unlockedNextId = this.game.saveStore.recordRun(
           level.id,
           this.game.scene.energyHarvestedKJ,
-          true
+          true,
+          this.game.score
         );
         this.completing = true;
         this.pendingVictoryParams = {
@@ -920,6 +945,8 @@
           levelId: level.id,
           unlockedNextId,
           reason: `Auxiliary exit cleared! ${level.name} complete.`,
+          score: this.game.score,
+          lines: this.game.linesCompleted,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         };
@@ -929,13 +956,15 @@
       }
 
       if (overheated) {
-        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false);
+        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false, this.game.score);
         this.game.sfx.play("fail");
         this.game.stateManager.transition(STATES.GAME_OVER, {
           victory: false,
           levelId: level.id,
           unlockedNextId: null,
           reason: `${overheated.label} reached thermal shutdown threshold.`,
+          score: this.game.score,
+          lines: this.game.linesCompleted,
           energyKJ: this.game.scene.energyHarvestedKJ,
           elapsed: this.game.scene.elapsedSession,
         });
@@ -1094,11 +1123,15 @@
       if (summaryEl) {
         summaryEl.textContent = params.reason || "Silo temperature exceeded safe operating margin.";
       }
+      const summaryScore = document.getElementById("summary-score");
+      if (summaryScore) {
+        summaryScore.textContent = String(Math.round(params.score || 0));
+      }
       if (energyEl) {
         energyEl.textContent = `${formatNumber(params.energyKJ || 0, 1)} kJ`;
       }
       if (timeEl) {
-        timeEl.textContent = `${formatNumber(params.elapsed || 0, 1)} s`;
+        timeEl.textContent = `${params.lines || 0} · ${formatNumber(params.elapsed || 0, 1)} s`;
       }
 
       if (unlockBanner) {
@@ -1204,6 +1237,8 @@
       });
 
       this.activeLevelId = clamp(this.saveStore.data.selectedLevel, 1, this.saveStore.data.unlockedLevel);
+      this.score = 0;
+      this.linesCompleted = 0;
       this.debugEnabled = false;
       this.uiHidden = false;
       this.resetArmedTimer = null;
@@ -1370,7 +1405,10 @@
       const counterEl = document.getElementById("levels-unlock-counter");
       if (playMeta) playMeta.textContent = `Level ${this.getDefaultPlayLevelId()}`;
       if (levelsMeta) levelsMeta.textContent = `${unlocked} / ${LEVELS.length} Unlocked`;
-      if (counterEl) counterEl.textContent = `${unlocked} / ${LEVELS.length} Unlocked`;
+      if (counterEl) {
+        const cleared = this.saveStore.data.completedLevels.length;
+        counterEl.textContent = `${unlocked} / ${LEVELS.length} Unlocked · ${cleared} Cleared (Saved)`;
+      }
     }
 
     renderLevelCards() {
@@ -1385,6 +1423,7 @@
         const unlocked = this.saveStore.isUnlocked(level.id);
         const completed = this.saveStore.isCompleted(level.id);
         const best = this.saveStore.data.bestEnergy[level.id];
+      const bestScore = this.saveStore.data.bestScore[level.id];
 
         const card = document.createElement("button");
         card.type = "button";
@@ -1422,7 +1461,7 @@
           <p class="level-card-desc">${unlocked ? level.description : `Complete Level ${level.id - 1} to unlock this furnace shift.`}</p>
           <div class="level-meta-row">
             <span>Goal: <strong>${level.targetEnergyKJ} kJ</strong></span>
-            <span>${best !== undefined ? `Best: <strong>${formatNumber(best, 1)} kJ</strong>` : unlocked ? "Ready" : "Locked"}</span>
+            <span>${bestScore !== undefined ? `Best: <strong>${bestScore} pts</strong>` : best !== undefined ? `Best: <strong>${formatNumber(best, 1)} kJ</strong>` : unlocked ? "Ready" : "Locked"}</span>
           </div>
         `;
 
@@ -1447,25 +1486,64 @@
 
     updateTelemetryHUD() {
       const level = this.getActiveLevel();
+      const door = this.scene.door;
+      const tpSys = this.scene.thermopiles;
+      const tpSum = tpSys ? tpSys.getSummary() : { avgPct: 0, fullCount: 0, activeTotal: 1 };
+      const energy = this.scene.energyHarvestedKJ;
+      const energyPct = clamp((energy / Math.max(1, level.targetEnergyKJ)) * 100, 0, 100);
+      const phaseLabel =
+        door && door.unlocked
+          ? "EXIT OPEN"
+          : door && door.unlockedStages > 0
+          ? `SEAL ${door.unlockedStages}/${door.requiredArrays.length}`
+          : tpSum.avgPct > 0
+          ? "CHARGING"
+          : level.isTutorial
+          ? "LEARN"
+          : "INIT";
+
       const lvlEl = document.getElementById("hud-level-badge");
       if (lvlEl) {
-        const door = this.scene.door;
-        if (door) {
-          lvlEl.textContent = door.unlocked
-            ? `LVL ${level.id} · EXIT OPEN!`
-            : `LVL ${level.id} · DOOR ${door.progress}%`;
-        } else {
-          lvlEl.textContent = `LVL ${level.id} · ${formatNumber(this.scene.energyHarvestedKJ, 0)} kJ`;
-        }
+        lvlEl.textContent = door && door.unlocked
+          ? `LVL ${level.id} · EXIT OPEN!`
+          : `LVL ${level.id} · ${tpSum.avgPct}% PILE`;
       }
 
       const el = document.getElementById("hud-telemetry");
       if (el) {
-        const energy = formatNumber(this.scene.energyHarvestedKJ, 0);
-        const hp = this.scene.playerHP;
         el.textContent = level.isTutorial
-          ? `${energy} kJ · Training Mode`
-          : `HP ${hp}/${this.scene.maxPlayerHP} · ${energy} kJ`;
+          ? `${formatNumber(energy, 0)} kJ · Saved`
+          : `HP ${this.scene.playerHP}/${this.scene.maxPlayerHP} · ${this.score} pts`;
+      }
+
+      // Update live animated telemetry strip (diff-cached for crisp 60 FPS)
+      const sig = `${level.id}|${phaseLabel}|${this.score}|${this.linesCompleted}|${Math.round(energy)}|${tpSum.avgPct}|${this.scene.playerHP}`;
+      if (this._lastTeleSig !== sig) {
+        this._lastTeleSig = sig;
+        const tLvl = document.getElementById("tele-level");
+        const tPhase = document.getElementById("tele-phase");
+        const tScore = document.getElementById("tele-score");
+        const tLines = document.getElementById("tele-lines");
+        const tHpWrap = document.getElementById("tele-hp-wrap");
+        const tHp = document.getElementById("tele-hp");
+        const tEnergyVal = document.getElementById("tele-energy-val");
+        const tEnergyBar = document.getElementById("tele-energy-bar");
+        const tChargeVal = document.getElementById("tele-charge-val");
+        const tChargeBar = document.getElementById("tele-charge-bar");
+
+        if (tLvl) tLvl.textContent = `LVL ${level.id} · ${level.code}`;
+        if (tPhase) {
+          tPhase.textContent = `PHASE: ${phaseLabel}`;
+          tPhase.classList.toggle("is-open", Boolean(door && door.unlocked));
+        }
+        if (tScore) tScore.textContent = String(this.score);
+        if (tLines) tLines.textContent = String(this.linesCompleted);
+        if (tHpWrap) tHpWrap.hidden = Boolean(level.isTutorial);
+        if (tHp) tHp.textContent = `${this.scene.playerHP}/${this.scene.maxPlayerHP}`;
+        if (tEnergyVal) tEnergyVal.textContent = `${formatNumber(energy, 0)} / ${level.targetEnergyKJ} kJ`;
+        if (tEnergyBar) tEnergyBar.style.width = `${energyPct.toFixed(1)}%`;
+        if (tChargeVal) tChargeVal.textContent = `${tpSum.avgPct}%`;
+        if (tChargeBar) tChargeBar.style.width = `${tpSum.avgPct}%`;
       }
 
       // Separate per-array charging indicators panel (Levels 2 & 3)
@@ -1708,6 +1786,14 @@
           this.stateManager.transition(STATES.PLAYING);
         }
       });
+      on("btn-hud-restart", () => {
+        this.sfx.play("confirm");
+        this.startLevel(this.activeLevelId, { withCurtain: true });
+      });
+      on("btn-pause-restart", () => {
+        this.sfx.play("confirm");
+        this.startLevel(this.activeLevelId, { withCurtain: true });
+      });
       on("btn-pause-levels", () => {
         this.sfx.play("click");
         this.stateManager.transition(STATES.LEVEL_SELECT);
@@ -1809,6 +1895,12 @@
         pauseBtn.hidden = !showPause;
         pauseBtn.textContent = stateName === STATES.PAUSED ? "Resume" : "Pause";
       }
+
+      const restartBtn = document.getElementById("btn-hud-restart");
+      if (restartBtn) restartBtn.hidden = !showPause;
+
+      const teleStrip = document.getElementById("telemetry-strip");
+      if (teleStrip) teleStrip.hidden = !showPause;
 
       const telemetry = document.getElementById("hud-telemetry");
       if (telemetry) telemetry.hidden = !showPause;
