@@ -93,7 +93,7 @@
       isTutorial: false,
       layoutMode: "expanded",
       disableMovingMachinery: false,
-      capHeatBelowOverheat: false,
+      capHeatBelowOverheat: true,
       targetEnergyKJ: 80,
       heatRateMultiplier: 0.92,
       description: "6 bumpers & multi-bounce precision! Arrays 2 & 3 require 2+ indirect rebounds to charge.",
@@ -155,7 +155,7 @@
       isTutorial: false,
       layoutMode: "expanded",
       disableMovingMachinery: false,
-      capHeatBelowOverheat: false,
+      capHeatBelowOverheat: true,
       targetEnergyKJ: 120,
       heatRateMultiplier: 1.32,
       description: "Master relay run! 7 bumpers — BIN 03 requires 3+ indirect rebounds while dodging hoppers!",
@@ -828,6 +828,7 @@
           victory: false,
           levelId: level.id,
           unlockedNextId: null,
+          heading: "Hopper Knockout",
           reason: "Explorer knocked out by a clogged auger hopper! Avoid moving hoppers.",
           score: this.game.score,
           lines: this.game.linesCompleted,
@@ -837,7 +838,6 @@
         return;
       }
 
-      const overheated = result.overheated;
       // Victory condition: enter unlocked exit door -> play celebration anim -> transition!
       if (result.enteredExit) {
         this.game.score += 1000;
@@ -861,21 +861,6 @@
         this.game.sfx.play("unlock");
         this.game.scene.startCompletionAnimation();
         return;
-      }
-
-      if (overheated) {
-        this.game.saveStore.recordRun(level.id, this.game.scene.energyHarvestedKJ, false, this.game.score);
-        this.game.sfx.play("fail");
-        this.game.stateManager.transition(STATES.GAME_OVER, {
-          victory: false,
-          levelId: level.id,
-          unlockedNextId: null,
-          reason: `${overheated.label} reached thermal shutdown threshold.`,
-          score: this.game.score,
-          lines: this.game.linesCompleted,
-          energyKJ: this.game.scene.energyHarvestedKJ,
-          elapsed: this.game.scene.elapsedSession,
-        });
       }
     }
 
@@ -1031,9 +1016,9 @@
 
       const victory = Boolean(params.victory);
       if (eyebrowEl) eyebrowEl.textContent = victory ? "Sector Complete" : "Cycle Ended";
-      if (headingEl) headingEl.textContent = victory ? "Level Cleared!" : "Thermal Shutdown";
+      if (headingEl) headingEl.textContent = victory ? "Level Cleared!" : (params.heading || "Cycle Ended");
       if (summaryEl) {
-        summaryEl.textContent = params.reason || "Silo temperature exceeded safe operating margin.";
+        summaryEl.textContent = params.reason || "Explore, align bumpers, and try again at your own pace.";
       }
       const summaryScore = document.getElementById("summary-score");
       if (summaryScore) {
@@ -1955,7 +1940,40 @@
         assert("Door releases seals sequentially & unlocks", door.unlockedStages === 2 && door.unlocked, `stages=${door.unlockedStages}`);
       }
 
-      // 6. Audio engine availability
+      // 6. No time-based / thermal-shutdown failure on Levels 1 & 2 (even after 200+ seconds)
+      if (typeof window.GrainElevatorEnvironment === "function") {
+        let noTimeFail = true;
+        const details = [];
+        for (const lvl of LEVELS.slice(0, 2)) {
+          const testScene = new window.GrainElevatorEnvironment({
+            siloCount: CONFIG.siloCount,
+            overheatThreshold: CONFIG.overheatThreshold,
+            heatRateMultiplier: lvl.heatRateMultiplier,
+          });
+          testScene.layoutMode = lvl.layoutMode || "tutorial";
+          testScene.isTutorial = Boolean(lvl.isTutorial);
+          testScene.capHeatBelowOverheat = Boolean(lvl.capHeatBelowOverheat);
+          testScene.configureThermopiles(lvl.thermopiles || {});
+          testScene.configureEmbers(lvl.embers);
+          testScene.configureDoor(lvl.door);
+          testScene.configureHoppers([]);
+          testScene.resetSilos();
+          let triggeredOverheat = false;
+          for (let i = 0; i < 4000; i += 1) {
+            const res = testScene.updateActive(0.05, 960, 540, null);
+            if (res.overheated) {
+              triggeredOverheat = true;
+              break;
+            }
+          }
+          const maxHeat = Math.max(...testScene.silos.map((s) => s.heat));
+          if (triggeredOverheat || maxHeat >= CONFIG.overheatThreshold) noTimeFail = false;
+          details.push(`L${lvl.id} maxHeat=${Math.round(maxHeat)}%`);
+        }
+        assert("No time-based or overheat failure (200s sim)", noTimeFail, details.join(", "));
+      }
+
+      // 7. Audio engine availability
       assert("Procedural music & SFX engine loaded", typeof window.GranaryAudio === "function", "audio.js ready");
 
       console.table(checks);

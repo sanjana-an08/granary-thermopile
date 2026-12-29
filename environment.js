@@ -322,7 +322,7 @@
       this.heatRateMultiplier = options.heatRateMultiplier || 1;
       this.enableAtmosphere = options.enableAtmosphere !== false;
       this.disableMovingMachinery = false; // true in controlled tutorial level (no moving auger/conveyor!)
-      this.capHeatBelowOverheat = false; // true in tutorial so learners can explore calmly
+      this.capHeatBelowOverheat = true; // Thermal shutdown disabled across all levels
       this.isTutorial = false;
       this.layoutMode = "tutorial"; // "tutorial" (270p cozy) | "expanded" (310p larger complex)
 
@@ -1130,25 +1130,23 @@
       this.parallaxX = lerp(this.parallaxX, this.targetParallaxX, dt * 3.5);
 
       let totalWatts = 0;
-      let overheated = null;
-      const rampFactor = (1 + Math.min(this.elapsedSession / 55, 1.35)) * this.heatRateMultiplier;
+      const heatRateScale = this.heatRateMultiplier;
+      const maxAllowedHeat = this.isTutorial
+        ? 62
+        : Math.min(82, this.overheatThreshold - 18);
 
       for (const s of this.silos) {
         s.pulse += dt * (2.0 + s.heat * 0.03);
         s.ventCooldown = Math.max(0, s.ventCooldown - dt);
         s.flash = Math.max(0, s.flash - dt * 3.4);
 
-        const maxAllowedHeat = this.capHeatBelowOverheat ? 62 : this.overheatThreshold;
-        s.heat = clamp(s.heat + s.rate * rampFactor * dt, 0, maxAllowedHeat);
+        // Ambient visual heat only — capped safely below threshold (no time-based failure)
+        s.heat = clamp(s.heat + s.rate * heatRateScale * dt, 0, maxAllowedHeat);
         const watts = Math.max(0, (s.heat - 8) * 1.85);
         totalWatts += watts;
 
         if (Math.random() < dt * (1.2 + s.heat * 0.045)) {
           this._spawnHeatParticle(s, s.heat > 72 ? "ember" : "ambient");
-        }
-
-        if (!this.capHeatBelowOverheat && s.heat >= this.overheatThreshold && !overheated) {
-          overheated = s;
         }
       }
 
@@ -1258,7 +1256,7 @@
       }
 
       return {
-        overheated,
+        overheated: null,
         didJump,
         didLand,
         didStep,

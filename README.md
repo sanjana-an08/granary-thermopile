@@ -53,6 +53,7 @@ Only **Level 1** is unlocked initially. Completing each level automatically unlo
 
 ## Core Mechanics
 
+- **No Time Limits or Thermal Shutdowns**: Players can explore, align bumpers, and charge thermopiles at their own pace across all levels. Silo heat stays safely capped for visual atmosphere and optional manual venting (`1`–`4` or click) — challenge comes from indirect-rebound puzzles and clogged auger hopper obstacles.
 - **Strict Indirect Rebounds Only**: Thermopile arrays reject direct unbounced pulses (`NO BNCE`) and under-bounced hits (`NEED 2B` / `NEED 3B`). Pulses must reflect off rotatable bumper walls (or outer retaining walls/ceiling) using true specular reflection:
   $$\mathbf{v}' = \mathbf{v} - 2(\mathbf{v}\cdot\mathbf{n})\mathbf{n}$$
 - **Multi-Bounce Combos**: Escalating trail colors and bonus energy/score for `2x` (`+4 kJ`) and `3x+` (`+8 kJ`) bank shots, with live predicted raycast sightlines and shockwave ripple animations.
