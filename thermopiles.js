@@ -127,6 +127,7 @@
       this.tutorialMode = false; // true = 1 thermopile + 1 bumper wall
       this.activeArrayIndices = null; // null = all arrays active
       this.activeBumperCount = null; // null = all bumpers active
+      this.arrayMinBounces = [1, 1, 1, 1]; // per-array minimum indirect rebounds required
       this.arrayAdjustedOnce = false; // milestone for tutorial checklist
       this.bumperAdjustedOnce = false;
       this.reset();
@@ -140,9 +141,16 @@
       this.activeBumperCount = Number.isInteger(options.activeBumperCount)
         ? options.activeBumperCount
         : null;
+      this.arrayMinBounces = Array.isArray(options.minBouncesPerArray)
+        ? [...options.minBouncesPerArray]
+        : [1, 1, 1, 1];
       this.selectedIndex = this.activeArrayIndices ? this.activeArrayIndices[0] : 0;
       this.selectedBumperIndex = 0;
       this.reset();
+    }
+
+    getMinBounces(idx) {
+      return this.arrayMinBounces[idx] !== undefined ? this.arrayMinBounces[idx] : 1;
     }
 
     isArrayActive(idx) {
@@ -165,7 +173,9 @@
         adjustFlash: 0,
         pulsePhase: idx * 1.1,
       }));
-      this.bumperAngles = this.tutorialMode ? [-12, 8, -28, 36, 0] : [-10, 10, -28, 34, 4];
+      this.bumperAngles = this.tutorialMode
+        ? [-12, 8, -28, 36, 0, 24, -24]
+        : [-12, 12, -30, 32, 6, 26, -26];
       this.arrayAdjustedOnce = false;
       this.bumperAdjustedOnce = false;
       this.bumpers = [];
@@ -243,6 +253,20 @@
           cx: Math.floor(world.clusterX + world.clusterW * 0.5),
           cy: topY + 34,
           halfLen: 26,
+        },
+        {
+          id: 5,
+          label: "Mid-West Relay Bumper",
+          cx: Math.floor(world.towerX + world.towerW * 0.5 + 14),
+          cy: Math.floor(world.siloTopY - 4),
+          halfLen: 20,
+        },
+        {
+          id: 6,
+          label: "Mid-East Relay Bumper",
+          cx: Math.min(world.W - wallW - 28, world.clusterX + world.clusterW + 30),
+          cy: Math.floor(world.siloTopY - 2),
+          halfLen: 20,
         },
       ];
       const defs = this.activeBumperCount ? fullDefs.slice(0, this.activeBumperCount) : fullDefs;
@@ -676,7 +700,8 @@
           );
         }
 
-        const label = a.state === "FULL" ? "FULL" : `${pct}%`;
+        const minB = this.getMinBounces(a.index);
+        const label = a.state === "FULL" ? "FULL" : minB > 1 ? `${pct}%` : `${pct}%`;
         const labelCol =
           a.state === "FULL"
             ? TP_PAL.fullText
@@ -685,6 +710,12 @@
             : TP_PAL.inactiveText;
         pxRect(ctx, a.x - 10, barY + 4, 20, 7, "rgba(16, 15, 18, 0.85)");
         drawText(ctx, label, a.x, barY + 5, labelCol);
+
+        // Display minimum required indirect rebounds badge (e.g. "2B" / "3B")
+        if (minB > 1 && a.state !== "FULL") {
+          pxRect(ctx, a.x + 11, barY + 1, 9, 7, "rgba(16, 15, 18, 0.9)");
+          drawText(ctx, `${minB}`, a.x + 15, barY + 2, TP_PAL.orangeBright);
+        }
 
         // Show crisp tilt angle when selected or hovered
         if (isSelected || isHovered) {

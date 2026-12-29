@@ -306,9 +306,9 @@
         vx: (dx / dist) * speed,
         vy: (dy / dist) * speed,
         bounces: 0,
-        maxBounces: 6,
+        maxBounces: 8,
         age: 0,
-        maxAge: 4.2,
+        maxAge: 4.8,
         targetArray: n.targetSilo,
         energyKJ: n.energyKJ,
         chargeAmt: n.chargeAmt,
@@ -475,14 +475,16 @@
             }
           }
 
-          // 3. Check Silo-Chute Thermopile Array capture (STRICT INDIRECT-ONLY RULE!)
+          // 3. Check Silo-Chute Thermopile Array capture (STRICT INDIRECT + PER-ARRAY MIN BOUNCES!)
           if (thermopiles) {
+            const captureR = thermopiles.tutorialMode ? 12 : 9.8;
             for (const arr of thermopiles.arrays) {
               if (!thermopiles.isArrayActive(arr.index)) continue;
               const dist = Math.hypot(p.x - arr.x, p.y - arr.y);
-              if (dist <= 12) {
-                if (p.bounces >= 1) {
-                  // VALID INDIRECT REBOUND -> COLLECT ENERGY & CHARGE ARRAY!
+              if (dist <= captureR) {
+                const reqBounces = thermopiles.getMinBounces(arr.index);
+                if (p.bounces >= reqBounces) {
+                  // VALID PRECISION INDIRECT REBOUND -> COLLECT ENERGY & CHARGE ARRAY!
                   const comboBonus = p.bounces >= 3 ? 8 : p.bounces >= 2 ? 4 : 0;
                   const earnedKJ = p.energyKJ + comboBonus;
                   arrivals.push({
@@ -520,12 +522,12 @@
                     color: p.bounces >= 3 ? EMBER_PAL.coreWhite : EMBER_PAL.coolTint,
                   });
                 } else {
-                  // DIRECT UNBOUNCED CONTACT -> STRICTLY REJECTED! ZERO CHARGE, ZERO ENERGY!
+                  // TOO FEW BOUNCES (DIRECT OR UNDER-BOUNCED) -> STRICTLY REJECTED!
                   rejectedCount += 1;
                   thermopiles.triggerReject(arr.index);
                   this._spawnRejectSparks(arr.x, arr.y);
                   this.popups.push({
-                    text: "NO BNCE",
+                    text: p.bounces === 0 ? "NO BNCE" : `NEED ${reqBounces}B`,
                     x: arr.x,
                     y: arr.y - 14,
                     life: 0,
@@ -704,7 +706,7 @@
       let bounces = 0;
       let lastId = -1;
 
-      for (let i = 0; i < 150 && bounces < 3; i += 1) {
+      for (let i = 0; i < 240 && bounces < 5; i += 1) {
         x += vx * step;
         y += vy * step;
 
@@ -744,10 +746,12 @@
 
           if (bounces >= 1) {
             let hitArr = false;
+            const captureR = thermopiles.tutorialMode ? 12 : 9.8;
             for (const arr of thermopiles.arrays) {
               if (!thermopiles.isArrayActive(arr.index)) continue;
-              if (Math.hypot(x - arr.x, y - arr.y) <= 12) {
-                pts.push({ x: arr.x, y: arr.y, hit: true });
+              if (Math.hypot(x - arr.x, y - arr.y) <= captureR) {
+                const reqB = thermopiles.getMinBounces(arr.index);
+                pts.push({ x: arr.x, y: arr.y, hit: bounces >= reqB, underBounced: bounces < reqB });
                 hitArr = true;
                 break;
               }

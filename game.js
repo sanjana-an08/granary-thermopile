@@ -54,6 +54,7 @@
         tutorialMode: true,
         activeArrayIndices: [0],
         activeBumperCount: 1,
+        minBouncesPerArray: [1, 1, 1, 1],
       },
       door: {
         anchor: "headhouse_base",
@@ -95,11 +96,12 @@
       capHeatBelowOverheat: false,
       targetEnergyKJ: 80,
       heatRateMultiplier: 0.92,
-      description: "Expanded complex! 5 embers, 5 bumpers, 4 arrays & twin chutes. Charge 3 arrays to open East Exit!",
+      description: "6 bumpers & multi-bounce precision! Arrays 2 & 3 require 2+ indirect rebounds to charge.",
       thermopiles: {
         tutorialMode: false,
         activeArrayIndices: null,
-        activeBumperCount: 5,
+        activeBumperCount: 6,
+        minBouncesPerArray: [1, 2, 2, 1],
       },
       door: {
         anchor: "east_ledge",
@@ -155,11 +157,12 @@
       capHeatBelowOverheat: false,
       targetEnergyKJ: 120,
       heatRateMultiplier: 1.32,
-      description: "Charge 3 thermopiles indirectly to open the mid-left terrace exit door, then climb inside!",
+      description: "Master relay run! 7 bumpers — BIN 03 requires 3+ indirect rebounds while dodging hoppers!",
       thermopiles: {
         tutorialMode: false,
         activeArrayIndices: null,
-        activeBumperCount: 5,
+        activeBumperCount: 7,
+        minBouncesPerArray: [2, 2, 3, 2],
       },
       door: {
         anchor: "mid_left",
