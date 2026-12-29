@@ -177,6 +177,7 @@
       this.canvas.width = Math.round(cssWidth * dpr);
       this.canvas.height = Math.round(cssHeight * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.ctx.imageSmoothingEnabled = false;
 
       this.onResize?.(this.width, this.height, this.dpr);
     }
@@ -341,421 +342,6 @@
   }
 
   // ------------------------------------------------------------------------
-  // Shared Thermopile World Renderer (reused across Menu, Play, Pause, Over)
-  // ------------------------------------------------------------------------
-  class GranaryScene {
-    constructor() {
-      this.silos = [];
-      this.particles = [];
-      this.time = 0;
-      this.elapsedSession = 0;
-      this.energyHarvestedKJ = 0;
-      this.currentWatts = 0;
-      this.hoveredSiloIndex = -1;
-      this.resetSilos();
-    }
-
-    resetSilos() {
-      this.silos = Array.from({ length: CONFIG.siloCount }, (_, index) => ({
-        index,
-        label: `BIN 0${index + 1}`,
-        heat: 24 + index * 9, // 0..100 normalized load
-        rate: 4.5 + index * 0.85,
-        pulse: Math.random() * Math.PI * 2,
-        flash: 0,
-        ventCooldown: 0,
-        rect: { x: 0, y: 0, w: 0, h: 0 },
-      }));
-      this.particles = [];
-      this.elapsedSession = 0;
-      this.energyHarvestedKJ = 0;
-      this.currentWatts = 0;
-      this.hoveredSiloIndex = -1;
-    }
-
-    layout(width, height) {
-      const groundY = height * 0.81;
-      const maxGroupW = Math.min(width * 0.84, 860);
-      const gap = clamp(width * 0.032, 12, 34);
-      const rawW = (maxGroupW - gap * (this.silos.length - 1)) / this.silos.length;
-      const siloW = clamp(rawW, 56, 152);
-      const totalW = siloW * this.silos.length + gap * (this.silos.length - 1);
-      const startX = (width - totalW) * 0.5;
-      const siloH = clamp(height * 0.44, 150, 320);
-
-      for (let i = 0; i < this.silos.length; i += 1) {
-        const s = this.silos[i];
-        s.rect.x = startX + i * (siloW + gap);
-        s.rect.y = groundY - siloH;
-        s.rect.w = siloW;
-        s.rect.h = siloH;
-      }
-
-      return { groundY, startX, totalW, siloW, siloH, gap };
-    }
-
-    updateAmbient(dt, width, height) {
-      this.time += dt;
-      this.layout(width, height);
-
-      for (const s of this.silos) {
-        s.pulse += dt * 1.4;
-        // Gentle breathing wave while idle on the menu screen.
-        s.heat = 38 + Math.sin(this.time * 0.7 + s.index * 1.3) * 18;
-        s.flash = Math.max(0, s.flash - dt * 2.5);
-        if (Math.random() < dt * 2.2) {
-          this.spawnParticle(s, "ambient");
-        }
-      }
-
-      this._updateParticles(dt);
-    }
-
-    updateActive(dt, width, height) {
-      this.time += dt;
-      this.elapsedSession += dt;
-      this.layout(width, height);
-
-      let totalWatts = 0;
-      let overheatedSilo = null;
-      const rampFactor = 1 + Math.min(this.elapsedSession / 55, 1.35);
-
-      for (const s of this.silos) {
-        s.pulse += dt * (1.8 + s.heat * 0.03);
-        s.ventCooldown = Math.max(0, s.ventCooldown - dt);
-        s.flash = Math.max(0, s.flash - dt * 3.4);
-
-        s.heat = clamp(s.heat + s.rate * rampFactor * dt, 0, CONFIG.overheatThreshold);
-
-        // Thermoelectric output scales with thermal differential above baseline.
-        const watts = Math.max(0, (s.heat - 8) * 1.85);
-        totalWatts += watts;
-
-        if (Math.random() < dt * (1.4 + s.heat * 0.065)) {
-          this.spawnParticle(s, s.heat > 72 ? "ember" : "ambient");
-        }
-
-        if (s.heat >= CONFIG.overheatThreshold && !overheatedSilo) {
-          overheatedSilo = s;
-        }
-      }
-
-      this.currentWatts = totalWatts;
-      this.energyHarvestedKJ += (totalWatts * dt) / 10; // scaled gameplay kJ readout
-
-      this._updateParticles(dt);
-      return overheatedSilo;
-    }
-
-    hitTest(point) {
-      for (let i = 0; i < this.silos.length; i += 1) {
-        const { x, y, w, h } = this.silos[i].rect;
-        if (point.x >= x && point.x <= x + w && point.y >= y - 24 && point.y <= y + h) {
-          return i;
-        }
-      }
-      return -1;
-    }
-
-    ventSilo(index) {
-      const s = this.silos[index];
-      if (!s || s.ventCooldown > 0) return false;
-
-      s.heat = Math.max(6, s.heat - CONFIG.ventCoolingAmount);
-      s.ventCooldown = CONFIG.ventCooldown;
-      s.flash = 1;
-
-      for (let i = 0; i < 12; i += 1) {
-        this.spawnParticle(s, "steam");
-      }
-      return true;
-    }
-
-    spawnParticle(silo, kind) {
-      const cx = silo.rect.x + silo.rect.w * (0.25 + Math.random() * 0.5);
-      const topY = silo.rect.y - 6;
-
-      if (kind === "steam") {
-        this.particles.push({
-          kind,
-          x: cx,
-          y: topY + Math.random() * 14,
-          vx: (Math.random() - 0.5) * 78,
-          vy: -75 - Math.random() * 90,
-          radius: 4 + Math.random() * 8,
-          life: 0,
-          maxLife: 0.65 + Math.random() * 0.45,
-        });
-      } else if (kind === "ember") {
-        this.particles.push({
-          kind,
-          x: cx,
-          y: topY + Math.random() * 10,
-          vx: (Math.random() - 0.5) * 28,
-          vy: -42 - Math.random() * 55,
-          radius: 1.8 + Math.random() * 2.8,
-          life: 0,
-          maxLife: 0.75 + Math.random() * 0.6,
-        });
-      } else {
-        this.particles.push({
-          kind: "ambient",
-          x: cx,
-          y: topY + Math.random() * 16,
-          vx: (Math.random() - 0.5) * 14,
-          vy: -18 - Math.random() * 28,
-          radius: 2 + Math.random() * 4.5,
-          life: 0,
-          maxLife: 1.4 + Math.random() * 1.1,
-        });
-      }
-    }
-
-    _updateParticles(dt) {
-      for (let i = this.particles.length - 1; i >= 0; i -= 1) {
-        const p = this.particles[i];
-        p.life += dt;
-        if (p.life >= p.maxLife) {
-          this.particles.splice(i, 1);
-          continue;
-        }
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        if (p.kind === "steam") {
-          p.vx *= 0.96;
-          p.radius += dt * 14;
-        } else {
-          p.x += Math.sin(this.time * 2.5 + i) * 6 * dt;
-        }
-      }
-    }
-
-    averageLoad() {
-      if (this.silos.length === 0) return 0;
-      let sum = 0;
-      for (const s of this.silos) sum += s.heat;
-      return sum / this.silos.length;
-    }
-
-    render(ctx, width, height, { interactive = false, emblem = null } = {}) {
-      const p = CONFIG.palette;
-      const metrics = this.layout(width, height);
-      const { groundY } = metrics;
-
-      // 1. Atmospheric gradient backdrop
-      const sky = ctx.createLinearGradient(0, 0, 0, height);
-      sky.addColorStop(0, p.skyTop);
-      sky.addColorStop(0.58, p.skyMid);
-      sky.addColorStop(1, p.skyBottom);
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, width, height);
-
-      // 2. Subtle architectural drafting grid
-      ctx.save();
-      ctx.strokeStyle = "rgba(214, 165, 92, 0.045)";
-      ctx.lineWidth = 1;
-      const step = Math.max(40, Math.round(Math.min(width, height) / 14));
-      for (let x = step; x < width; x += step) {
-        ctx.beginPath();
-        ctx.moveTo(x + 0.5, 0);
-        ctx.lineTo(x + 0.5, groundY);
-        ctx.stroke();
-      }
-      for (let y = step; y < groundY; y += step) {
-        ctx.beginPath();
-        ctx.moveTo(0, y + 0.5);
-        ctx.lineTo(width, y + 0.5);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // 3. Soft radial warmth glow rising behind the silo array
-      const avgHeat = this.averageLoad() / 100;
-      const glow = ctx.createRadialGradient(
-        width * 0.5,
-        groundY - metrics.siloH * 0.45,
-        20,
-        width * 0.5,
-        groundY - metrics.siloH * 0.45,
-        Math.max(width, height) * 0.55
-      );
-      glow.addColorStop(0, `rgba(230, 146, 62, ${0.12 + avgHeat * 0.14})`);
-      glow.addColorStop(1, "rgba(230, 146, 62, 0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
-
-      // 4. Interconnecting brass thermopile manifold pipe
-      if (this.silos.length > 1) {
-        const first = this.silos[0].rect;
-        const last = this.silos[this.silos.length - 1].rect;
-        const pipeY = groundY - metrics.siloH * 0.16;
-
-        ctx.save();
-        ctx.strokeStyle = p.brassDark;
-        ctx.lineWidth = 12;
-        ctx.beginPath();
-        ctx.moveTo(first.x + first.w * 0.5, pipeY);
-        ctx.lineTo(last.x + last.w * 0.5, pipeY);
-        ctx.stroke();
-
-        ctx.strokeStyle = p.brassMid;
-        ctx.lineWidth = 3;
-        ctx.setLineDash([12, 10]);
-        ctx.lineDashOffset = -this.time * (20 + avgHeat * 65);
-        ctx.beginPath();
-        ctx.moveTo(first.x + first.w * 0.5, pipeY);
-        ctx.lineTo(last.x + last.w * 0.5, pipeY);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 5. Render each silo chamber
-      for (const s of this.silos) {
-        this._renderSilo(ctx, s, interactive && s.index === this.hoveredSiloIndex);
-      }
-
-      // 6. Rising particles (steam, embers, ambient heat motes)
-      for (const pt of this.particles) {
-        const t = pt.life / pt.maxLife;
-        const alpha = (1 - t) * (pt.kind === "steam" ? 0.45 : pt.kind === "ember" ? 0.88 : 0.3);
-        ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.radius, 0, Math.PI * 2);
-        if (pt.kind === "steam") {
-          ctx.fillStyle = `rgba(231, 222, 203, ${alpha})`;
-        } else if (pt.kind === "ember") {
-          ctx.fillStyle = `rgba(244, 152, 66, ${alpha})`;
-        } else {
-          ctx.fillStyle = `rgba(240, 182, 90, ${alpha})`;
-        }
-        ctx.fill();
-      }
-
-      // 7. Ground foundation plate
-      ctx.fillStyle = p.ground;
-      ctx.fillRect(0, groundY, width, height - groundY);
-      ctx.fillStyle = p.groundEdge;
-      ctx.fillRect(0, groundY, width, 2);
-
-      // Subtle preloaded SVG emblem stamped onto foundation plate
-      if (emblem && width >= 420) {
-        const size = 28;
-        ctx.save();
-        ctx.globalAlpha = 0.28;
-        ctx.drawImage(emblem, width * 0.5 - size * 0.5, groundY + 18, size, size);
-        ctx.restore();
-      }
-    }
-
-    _renderSilo(ctx, silo, isHovered) {
-      const { x, y, w, h } = silo.rect;
-      const p = CONFIG.palette;
-      const heatRatio = clamp(silo.heat / 100, 0, 1);
-      const isHot = heatRatio > 0.72;
-      const domeH = Math.min(28, w * 0.24);
-
-      ctx.save();
-
-      // Contact shadow
-      ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
-      ctx.fillRect(x - 4, y + h - 2, w + 8, 8);
-
-      // Silo dome cap
-      ctx.beginPath();
-      ctx.moveTo(x, y + 6);
-      ctx.quadraticCurveTo(x + w * 0.5, y - domeH, x + w, y + 6);
-      ctx.closePath();
-      const domeGrad = ctx.createLinearGradient(x, y - domeH, x + w, y + 6);
-      domeGrad.addColorStop(0, isHovered ? p.brassLight : p.brassMid);
-      domeGrad.addColorStop(1, p.brassDark);
-      ctx.fillStyle = domeGrad;
-      ctx.fill();
-      ctx.strokeStyle = isHot ? p.ember : p.brassLight;
-      ctx.lineWidth = isHovered ? 2 : 1.2;
-      ctx.stroke();
-
-      // Main cylindrical body
-      const bodyGrad = ctx.createLinearGradient(x, y, x + w, y);
-      bodyGrad.addColorStop(0, "#1c1611");
-      bodyGrad.addColorStop(0.28, p.ironBody);
-      bodyGrad.addColorStop(0.75, "#231b15");
-      bodyGrad.addColorStop(1, "#140f0c");
-
-      ctx.fillStyle = bodyGrad;
-      ctx.fillRect(x, y + 4, w, h - 4);
-
-      // Inner thermal grain column
-      const inset = clamp(w * 0.14, 7, 16);
-      const gaugeX = x + inset;
-      const gaugeW = w - inset * 2;
-      const gaugeTop = y + 20;
-      const gaugeH = h - 44;
-      const fillH = gaugeH * heatRatio;
-      const fillY = gaugeTop + (gaugeH - fillH);
-
-      ctx.fillStyle = "rgba(10, 8, 6, 0.72)";
-      ctx.fillRect(gaugeX, gaugeTop, gaugeW, gaugeH);
-
-      if (fillH > 1) {
-        const colGrad = ctx.createLinearGradient(0, fillY, 0, gaugeTop + gaugeH);
-        if (isHot) {
-          colGrad.addColorStop(0, "#ff8b55");
-          colGrad.addColorStop(0.45, p.ember);
-          colGrad.addColorStop(1, "#7c2c16");
-        } else {
-          colGrad.addColorStop(0, p.amber);
-          colGrad.addColorStop(0.55, "#c57c32");
-          colGrad.addColorStop(1, "#5c3b1c");
-        }
-        ctx.fillStyle = colGrad;
-        ctx.fillRect(gaugeX + 1, fillY, gaugeW - 2, fillH);
-      }
-
-      // Vent flash feedback
-      if (silo.flash > 0) {
-        ctx.fillStyle = `rgba(140, 224, 216, ${silo.flash * 0.42})`;
-        ctx.fillRect(gaugeX, gaugeTop, gaugeW, gaugeH);
-      }
-
-      // Brass horizontal thermopile ribs
-      ctx.strokeStyle = isHot
-        ? `rgba(244, 128, 72, ${0.55 + Math.sin(silo.pulse) * 0.25})`
-        : "rgba(217, 164, 82, 0.34)";
-      ctx.lineWidth = 1.5;
-      const ribCount = 5;
-      for (let i = 1; i <= ribCount; i += 1) {
-        const ry = gaugeTop + (gaugeH / (ribCount + 1)) * i;
-        ctx.beginPath();
-        ctx.moveTo(x + 2, ry);
-        ctx.lineTo(x + w - 2, ry);
-        ctx.stroke();
-      }
-
-      // Outer silo frame border
-      ctx.strokeStyle = isHovered
-        ? p.brassLight
-        : isHot
-        ? p.ember
-        : "rgba(214, 165, 92, 0.5)";
-      ctx.lineWidth = isHovered ? 2.4 : 1.5;
-      ctx.strokeRect(x, y + 4, w, h - 4);
-
-      // Temperature readout & bin label
-      const tempC = lerp(CONFIG.ambientTempC, CONFIG.maxTempC, heatRatio);
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.font = `600 ${clamp(w * 0.14, 11, 16)}px "Cascadia Code", Consolas, monospace`;
-      ctx.fillStyle = p.ink;
-      ctx.fillText(`${Math.round(tempC)}°C`, x + w * 0.5, y + h - 13);
-
-      ctx.font = `600 ${clamp(w * 0.1, 9, 12)}px "Segoe UI", system-ui, sans-serif`;
-      ctx.fillStyle = isHovered ? p.brassLight : p.inkMuted;
-      ctx.fillText(silo.label, x + w * 0.5, y + h + 20);
-
-      ctx.restore();
-    }
-  }
-
-  // ------------------------------------------------------------------------
   // Concrete Game States
   // ------------------------------------------------------------------------
   class BootState extends GameState {
@@ -804,7 +390,6 @@
     render(ctx, width, height) {
       this.game.scene.render(ctx, width, height, {
         interactive: false,
-        emblem: this.game.assets.getImage("emblem"),
       });
     }
   }
@@ -825,7 +410,6 @@
     render(ctx, width, height) {
       this.game.scene.render(ctx, width, height, {
         interactive: false,
-        emblem: this.game.assets.getImage("emblem"),
       });
     }
 
@@ -868,7 +452,6 @@
     render(ctx, width, height) {
       this.game.scene.render(ctx, width, height, {
         interactive: true,
-        emblem: this.game.assets.getImage("emblem"),
       });
     }
 
@@ -945,7 +528,6 @@
     render(ctx, width, height) {
       this.game.scene.render(ctx, width, height, {
         interactive: false,
-        emblem: this.game.assets.getImage("emblem"),
       });
     }
 
@@ -964,9 +546,17 @@
       this.canvas = canvas;
       this.container = container;
       this.assets = new AssetLoader();
-      this.scene = new GranaryScene();
+      this.scene = new window.GrainElevatorEnvironment({
+        siloCount: CONFIG.siloCount,
+        ventCooldown: CONFIG.ventCooldown,
+        ventCoolingAmount: CONFIG.ventCoolingAmount,
+        overheatThreshold: CONFIG.overheatThreshold,
+        ambientTempC: CONFIG.ambientTempC,
+        maxTempC: CONFIG.maxTempC,
+      });
 
       this.debugEnabled = false;
+      this.uiHidden = false;
       this.rafId = null;
       this.lastTimestamp = 0;
       this.fps = 0;
@@ -982,7 +572,11 @@
 
       this.input = new InputManager(canvas, this.surface, {
         onKeyDown: (e, repeat) => this._handleGlobalKeyDown(e, repeat),
-        onPointerMove: (pt, e) => this.stateManager.current?.onPointerMove(pt, e),
+        onPointerMove: (pt, e) => {
+          const normX = this.surface.width > 0 ? (pt.x / this.surface.width) * 2 - 1 : 0;
+          this.scene.setPointerParallax(normX);
+          this.stateManager.current?.onPointerMove(pt, e);
+        },
         onPointerDown: (pt, e) => this.stateManager.current?.onPointerDown(pt, e),
         onPointerUp: (pt, e) => this.stateManager.current?.onPointerUp(pt, e),
       });
@@ -1041,6 +635,17 @@
       if (btn) btn.setAttribute("aria-pressed", String(this.debugEnabled));
     }
 
+    toggleUI() {
+      this.uiHidden = !this.uiHidden;
+      const shell = document.getElementById("app-shell");
+      if (shell) shell.classList.toggle("ui-hidden", this.uiHidden);
+      const btn = document.getElementById("btn-ui");
+      if (btn) {
+        btn.setAttribute("aria-pressed", String(this.uiHidden));
+        btn.textContent = this.uiHidden ? "Show UI" : "Hide UI";
+      }
+    }
+
     updateTelemetryHUD() {
       const el = document.getElementById("hud-telemetry");
       if (!el) return;
@@ -1052,6 +657,10 @@
     _handleGlobalKeyDown(event, repeat) {
       if (!repeat && event.code === "KeyD") {
         this.toggleDebug();
+        return;
+      }
+      if (!repeat && event.code === "KeyH") {
+        this.toggleUI();
         return;
       }
       this.stateManager.current?.onKeyDown(event, repeat);
@@ -1077,6 +686,7 @@
       on("btn-over-menu", () => this.stateManager.transition(STATES.MENU));
       on("btn-retry", () => this.stateManager.transition(STATES.PLAYING, { reset: true }));
       on("btn-debug", () => this.toggleDebug());
+      on("btn-ui", () => this.toggleUI());
     }
 
     _syncUIForState(stateName) {
@@ -1110,8 +720,8 @@
       const lines = [
         `STATE   : ${this.stateManager.current?.name || "NONE"}`,
         `FPS     : ${Math.round(this.fps)} (${(this.frameDt * 1000).toFixed(1)} ms)`,
+        `PIXEL   : ${this.scene.bufW}x${this.scene.bufH} @ ${this.scene.scale.toFixed(2)}x`,
         `CANVAS  : ${this.surface.width}x${this.surface.height} css @ ${this.surface.dpr}x DPR`,
-        `BACKING : ${this.canvas.width}x${this.canvas.height} px`,
         `POINTER : ${Math.round(this.input.pointer.x)}, ${Math.round(this.input.pointer.y)}`,
         `ASSETS  : ${this.assets.loadedCount}/${this.assets.totalCount} loaded`,
       ];
